@@ -920,9 +920,14 @@ function vSetup() {
     if (!ref()) return msg("s1msg", false, "Το URL πρέπει να είναι της μορφής https://xxxx.supabase.co");
     try {
       const r = await fetch(`${d.url}/rest/v1/profiles?select=id&limit=1`, { headers: d.key.startsWith("eyJ") ? { apikey: d.key, Authorization: `Bearer ${d.key}` } : { apikey: d.key } });
-      if (r.status === 401 || r.status === 403) { d.dbOk = false; d.connOk = false; save(); draw(); return msg("s1msg", false, "Το κλειδί δεν είναι σωστό. Πάρε το <b>anon / publishable</b>."); }
-      const ok = r.ok; d.dbOk = ok; d.connOk = true; save(); draw();
-      msg("s1msg", true, ok ? "✓ Συνδέθηκε και οι πίνακες υπάρχουν" : "✓ Η σύνδεση δουλεύει. Λείπουν οι πίνακες: κάνε το βήμα 2.");
+      let body = {}; try { body = await r.json(); } catch (_) {}
+      const txt = JSON.stringify(body);
+      if (/Invalid API key|No API key|invalid.*key/i.test(txt)) { d.dbOk = false; d.connOk = false; save(); draw(); return msg("s1msg", false, "Το κλειδί δεν είναι σωστό. Πάρε το <b>anon / publishable</b>."); }
+      // 200 = υπάρχει ο πίνακας · 42501 = υπάρχει, αλλά ο ανώνυμος επισκέπτης δεν έχει πρόσβαση (σωστό)
+      const tablesOk = r.ok || body.code === "42501";
+      const missing = r.status === 404 || body.code === "PGRST205" || body.code === "42P01";
+      d.connOk = true; d.dbOk = tablesOk; save(); draw();
+      msg("s1msg", true, tablesOk ? "✓ Συνδέθηκε και οι πίνακες υπάρχουν" : missing ? "✓ Η σύνδεση δουλεύει. Λείπουν οι πίνακες: κάνε το βήμα 2." : `✓ Η σύνδεση δουλεύει (απάντηση ${r.status}${body.code ? " · " + esc(body.code) : ""}). Κάνε το βήμα 2.`);
     } catch (e) { d.connOk = false; save(); draw(); msg("s1msg", false, "Δεν απαντά το Supabase: έλεγξε το URL."); }
   }
   async function testFn() {
