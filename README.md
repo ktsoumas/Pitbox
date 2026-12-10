@@ -20,11 +20,13 @@
 
 ## Εγκατάσταση (περίπου 30 λεπτά, μία φορά)
 
+**Ο εύκολος τρόπος:** ανέβασε όλα τα αρχεία στο GitHub, **μαζί με τον φάκελο `supabase/`**, και άνοιξε τη σελίδα. Όσο το `config.js` είναι κενό, εμφανίζεται ο **Οδηγός εγκατάστασης**: κουμπιά αντιγραφής για το SQL και τον κώδικα του function, links κατευθείαν στις σωστές σελίδες του Supabase και του Strava, έλεγχοι σύνδεσης, και στο τέλος το έτοιμο `config.js`. Τα παρακάτω είναι τα ίδια βήματα αναλυτικά.
+
 ### 1. Supabase (δωρεάν πακέτο)
 1. Νέο project στο https://supabase.com, με region Frankfurt (eu-central-1).
 2. **SQL Editor → New query**: επικόλλησε όλο το `supabase/schema.sql` → Run. Μπορεί να ξανατρέξει χωρίς πρόβλημα.
 3. **Authentication → URL Configuration**:
-   - Site URL: `https://ktsoumas.github.io/pitbox/` (ή όποιο repo διαλέξεις)
+   - Site URL: `https://ktsoumas.github.io/Pitbox/` (ή όποιο repo διαλέξεις)
    - Redirect URLs: το ίδιο URL
 4. **Project Settings → API**: σημείωσε το `Project URL` και το `anon public` key.
 
@@ -57,7 +59,7 @@ window.PITBOX_CONFIG = {
 Το anon key είναι δημόσιο από τον σχεδιασμό του Supabase, γιατί την ασφάλεια την κάνει το RLS. **Ποτέ** μην μπει στο config.js το service_role key ή το Strava secret.
 
 ### 5. GitHub Pages
-Νέο repo (π.χ. `pitbox`) → ανέβασμα όλων των αρχείων **εκτός** του φακέλου `supabase/` (δεν πειράζει αν ανέβει και αυτός, γιατί δεν περιέχει μυστικά) → Settings → Pages → Branch `main` / root.
+Νέο repo (π.χ. `Pitbox`) → ανέβασμα όλων των αρχείων **εκτός** του φακέλου `supabase/` (δεν πειράζει αν ανέβει και αυτός, γιατί δεν περιέχει μυστικά) → Settings → Pages → Branch `main` / root.
 
 ---
 

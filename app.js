@@ -3,7 +3,9 @@
    εξοπλισμός, ιδιωτικά έξοδα, read-only πρόσβαση προπονητή. */
 "use strict";
 
-const CFG = window.PITBOX_CONFIG || {};
+let CFG = window.PITBOX_CONFIG || {};
+// Προεπισκόπηση από τον οδηγό εγκατάστασης (μόνο σε αυτόν τον browser, πριν το commit του config.js)
+try { if ((!CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY) && localStorage.getItem("pitbox_preview")) { const d = JSON.parse(localStorage.getItem("pitbox_setup") || "{}"); CFG = { SUPABASE_URL: d.url, SUPABASE_ANON_KEY: d.key, STRAVA_CLIENT_ID: d.strava }; } } catch (_) {}
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -848,7 +850,101 @@ function vAuth() {
 
 function vSetup() {
   $("#side").style.display = "none"; $("#tabbar").style.display = "none"; $("#app").style.display = "block";
-  main().innerHTML = `<div class="auth" style="max-width:560px"><h2>Ρύθμιση</h2><p>Συμπλήρωσε το <code>config.js</code> με το URL και το anon key του Supabase project και το Client ID της Strava εφαρμογής. Οδηγίες βήμα-βήμα στο <code>README.md</code>.</p></div>`;
+  let d = {}; try { d = JSON.parse(localStorage.getItem("pitbox_setup") || "{}"); } catch (_) {}
+  const save = () => { try { localStorage.setItem("pitbox_setup", JSON.stringify(d)); } catch (_) {} };
+  const site = location.origin + location.pathname.replace(/index\.html$/, "");
+  const ref = () => (String(d.url || "").match(/https:\/\/([a-z0-9]+)\.supabase\.co/) || [])[1];
+  const dash = (p) => `https://supabase.com/dashboard/project/${ref()}/${p}`;
+  const copyBtn = (id, label = "Αντιγραφή") => `<button type="button" class="btn sm" data-copy="${id}">📋 ${label}</button>`;
+  const val = (t) => `<code class="mono" style="background:#f1f3ef;padding:3px 8px;border-radius:6px">${esc(t)}</code>`;
+  const step = (n, title, done, body) => `<div class="card" style="margin-bottom:12px;${done ? "border-color:#b2f2bb" : ""}"><div style="display:flex;gap:10px;align-items:center;margin-bottom:8px"><span class="brand-mark" style="width:30px;height:30px;font-size:15px;background:${done ? "var(--ok)" : "var(--ink)"}">${done ? "✓" : n}</span><h3>${title}</h3></div>${body}</div>`;
+
+  const draw = () => {
+    const okUrl = !!ref(), okKey = String(d.key || "").length > 30, okStrava = /^\d+$/.test(String(d.strava || ""));
+    main().innerHTML = `<div style="max-width:760px;margin:0 auto">
+      <div class="brand" style="padding:0 0 6px"><span class="brand-mark">P</span><div><b style="color:var(--ink)">Pitbox · Οδηγός εγκατάστασης</b><small class="muted">Γίνεται μία φορά από τον διαχειριστή. Οι αθλητές και οι προπονητές δεν βλέπουν ποτέ αυτή τη σελίδα.</small></div></div>
+
+      ${step(1, "Σύνδεση με το Supabase", d.connOk, `
+        <p class="muted" style="margin-top:0">Στο Supabase: ⚙️ <b>Project Settings → API Keys</b> (ή <b>Data API</b>).</p>
+        <form id="s1"><div class="f"><label>Project URL</label><input name="url" value="${esc(d.url || "")}" placeholder="https://xxxxxxxx.supabase.co"></div>
+        <div class="f"><label>anon / publishable key <span class="muted">(ΟΧΙ το service_role / secret)</span></label><input name="key" value="${esc(d.key || "")}" placeholder="eyJ... ή sb_publishable_..."></div>
+        <div class="btns"><button class="btn pri">Έλεγχος σύνδεσης</button>${okUrl ? `<a class="btn" target="_blank" rel="noopener" href="${dash("settings/api-keys")}">Άνοιγμα σελίδας κλειδιών ↗</a>` : ""}</div><div id="s1msg" style="margin-top:8px"></div></form>`)}
+
+      ${step(2, "Δημιουργία πινάκων (SQL)", d.dbOk, okUrl ? `
+        <ol style="margin:0;padding-left:20px;line-height:1.9"><li>${copyBtn("sql", "Αντιγραφή SQL")}</li>
+        <li><a target="_blank" rel="noopener" href="${dash("sql/new")}">Άνοιγμα SQL Editor ↗</a> → επικόλληση (Ctrl+V) → <b>Run</b></li>
+        <li>Μόλις δεις «Success», ξαναπάτα <b>Έλεγχος σύνδεσης</b> στο βήμα 1.</li></ol>` : `<p class="muted">Συμπλήρωσε πρώτα το βήμα 1.</p>`)}
+
+      ${step(3, "Ρύθμιση σύνδεσης χρηστών", d.authDone, okUrl ? `
+        <p style="margin-top:0">Στο <a target="_blank" rel="noopener" href="${dash("auth/url-configuration")}">Authentication → URL Configuration ↗</a> βάλε:</p>
+        <p>Site URL: ${val(site)} ${copyBtn("site")}</p><p>Redirect URLs → Add URL: το ίδιο.</p>
+        <label class="check"><input type="checkbox" id="authDone" ${d.authDone ? "checked" : ""}> Έγινε</label>` : `<p class="muted">Συμπλήρωσε πρώτα το βήμα 1.</p>`)}
+
+      ${step(4, "Εφαρμογή στο Strava", okStrava, `
+        <p style="margin-top:0">Άνοιξε το <a target="_blank" rel="noopener" href="https://www.strava.com/settings/api">strava.com/settings/api ↗</a> και συμπλήρωσε:</p>
+        <div class="tblwrap"><table class="t"><tbody>
+          <tr><td>Application Name</td><td>${val("Pitbox")}</td></tr>
+          <tr><td>Category</td><td>Training</td></tr>
+          <tr><td>Website</td><td>${val(site)}</td></tr>
+          <tr><td>Authorization Callback Domain</td><td>${val(location.hostname)} ${copyBtn("domain")}</td></tr></tbody></table></div>
+        <p>Πάτα Create, ανέβασε ένα οποιοδήποτε εικονίδιο και αντέγραψε εδώ το <b>Client ID</b>:</p>
+        <form id="s4" class="btns"><input name="strava" value="${esc(d.strava || "")}" placeholder="π.χ. 184523" style="max-width:200px" inputmode="numeric"><button class="btn">Αποθήκευση</button></form>
+        <p class="muted" style="font-size:13px">Το <b>Client Secret</b> δεν το γράφεις εδώ. Θα μπει στο βήμα 5, μέσα στο Supabase.</p>`)}
+
+      ${step(5, "Λειτουργία Strava στον server", d.fnOk, okUrl ? `
+        <ol style="margin:0;padding-left:20px;line-height:1.9">
+        <li><a target="_blank" rel="noopener" href="${dash("functions")}">Edge Functions ↗</a> → <b>Deploy a new function</b> → <b>Via Editor</b></li>
+        <li>Όνομα function: ${val("strava")} ${copyBtn("fnname")}</li>
+        <li>Σβήσε τον κώδικα που έχει, ${copyBtn("fn", "Αντιγραφή κώδικα")} και επικόλλησε → <b>Deploy</b></li>
+        <li><a target="_blank" rel="noopener" href="${dash("functions/secrets")}">Edge Functions → Secrets ↗</a>: πρόσθεσε<br>${val("STRAVA_CLIENT_ID")} = το Client ID<br>${val("STRAVA_CLIENT_SECRET")} = το Client Secret από τη σελίδα του Strava</li></ol>
+        <div class="btns" style="margin-top:10px"><button type="button" class="btn pri" id="fnTest">Έλεγχος function</button></div><div id="fnmsg" style="margin-top:8px"></div>` : `<p class="muted">Συμπλήρωσε πρώτα το βήμα 1.</p>`)}
+
+      ${step(6, "Δημοσίευση", false, okUrl && okKey ? `
+        <p style="margin-top:0">Τελευταίο βήμα: αντικατέστησε το περιεχόμενο του <b>config.js</b> στο GitHub με αυτό:</p>
+        <textarea id="cfgOut" class="mono" readonly style="min-height:120px;font-size:12.5px">${esc(cfgText())}</textarea>
+        <div class="btns" style="margin-top:8px">${copyBtn("cfg", "Αντιγραφή config.js")}${location.hostname.endsWith("github.io") ? `<a class="btn pri" target="_blank" rel="noopener" href="https://github.com/${location.hostname.split(".")[0]}/${location.pathname.split("/")[1]}/edit/main/config.js">Άνοιγμα config.js στο GitHub ↗</a>` : ""}</div>
+        <p class="muted" style="font-size:13px">Στο GitHub: σβήσε τα πάντα → επικόλληση → <b>Commit changes</b>. Σε 1–2 λεπτά, με ανανέωση της σελίδας, εμφανίζεται η οθόνη σύνδεσης.</p>
+        <button type="button" class="btn" id="preview">Δοκιμή τώρα σε αυτόν τον browser</button>` : `<p class="muted">Συμπλήρωσε πρώτα το βήμα 1.</p>`)}
+    </div>`;
+
+    $("#s1").onsubmit = async (e) => { e.preventDefault(); Object.assign(d, formData(e.target)); d.url = String(d.url || "").trim().replace(/\/rest\/v1\/?$/, "").replace(/\/$/, ""); d.key = String(d.key || "").trim(); save(); await testDb(); };
+    $("#s4") && ($("#s4").onsubmit = (e) => { e.preventDefault(); d.strava = String(formData(e.target).strava || "").trim(); save(); draw(); });
+    $("#authDone") && ($("#authDone").onchange = (e) => { d.authDone = e.target.checked; save(); draw(); });
+    $("#fnTest") && ($("#fnTest").onclick = testFn);
+    $("#preview") && ($("#preview").onclick = () => { try { localStorage.setItem("pitbox_preview", "1"); } catch (_) {} location.reload(); });
+    $$("[data-copy]").forEach((b) => b.onclick = () => copy(b.dataset.copy));
+  };
+  const cfgText = () => `window.PITBOX_CONFIG = {\n  SUPABASE_URL: "${d.url || ""}",\n  SUPABASE_ANON_KEY: "${d.key || ""}",\n  STRAVA_CLIENT_ID: "${d.strava || ""}"\n};\n`;
+  const msg = (id, ok, t) => { const el = $("#" + id); if (el) el.innerHTML = `<div class="${ok ? "tag ok" : "note"}" style="${ok ? "font-size:13px;padding:6px 10px" : ""}">${t}</div>`; };
+  async function testDb() {
+    if (!ref()) return msg("s1msg", false, "Το URL πρέπει να είναι της μορφής https://xxxx.supabase.co");
+    try {
+      const r = await fetch(`${d.url}/rest/v1/profiles?select=id&limit=1`, { headers: d.key.startsWith("eyJ") ? { apikey: d.key, Authorization: `Bearer ${d.key}` } : { apikey: d.key } });
+      if (r.status === 401 || r.status === 403) { d.dbOk = false; d.connOk = false; save(); draw(); return msg("s1msg", false, "Το κλειδί δεν είναι σωστό. Πάρε το <b>anon / publishable</b>."); }
+      const ok = r.ok; d.dbOk = ok; d.connOk = true; save(); draw();
+      msg("s1msg", true, ok ? "✓ Συνδέθηκε και οι πίνακες υπάρχουν" : "✓ Η σύνδεση δουλεύει. Λείπουν οι πίνακες: κάνε το βήμα 2.");
+    } catch (e) { d.connOk = false; save(); draw(); msg("s1msg", false, "Δεν απαντά το Supabase: έλεγξε το URL."); }
+  }
+  async function testFn() {
+    try {
+      const r = await fetch(`${d.url}/functions/v1/strava`, { method: "POST", headers: { apikey: d.key, Authorization: `Bearer ${d.key}`, "Content-Type": "application/json" }, body: JSON.stringify({ action: "status" }) });
+      const ok = r.status !== 404; // 401 = υπάρχει, απλώς δεν είναι συνδεδεμένος χρήστης
+      d.fnOk = ok; save(); draw();
+      msg("fnmsg", ok, ok ? "✓ Το function «strava» είναι ανεβασμένο" : `Δεν βρέθηκε το function «strava» (HTTP ${r.status}). Έλεγξε ότι το όνομα είναι ακριβώς strava.`);
+    } catch (e) { msg("fnmsg", false, "Δεν βρέθηκε το function «strava»."); }
+  }
+  async function copy(what) {
+    let text = "";
+    if (what === "site") text = site; else if (what === "domain") text = location.hostname; else if (what === "fnname") text = "strava"; else if (what === "cfg") text = cfgText();
+    else {
+      const path = what === "sql" ? "supabase/schema.sql" : "supabase/functions/strava/index.ts";
+      try { const r = await fetch(path, { cache: "no-store" }); if (!r.ok) throw 0; text = await r.text(); }
+      catch (_) { return toast(`Δεν βρέθηκε το ${path} στο GitHub. Ανέβασε και τον φάκελο supabase ή πάρ' το από το zip.`, 6000); }
+    }
+    try { await navigator.clipboard.writeText(text); toast("✓ Αντιγράφηκε"); }
+    catch (_) { openSheet("Αντιγραφή", `<textarea class="mono" style="min-height:300px;font-size:12px">${esc(text)}</textarea>`); }
+  }
+  draw();
 }
 
 // ============================================================ εκκίνηση
