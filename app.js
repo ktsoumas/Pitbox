@@ -1,0 +1,866 @@
+/* Pitbox: εφαρμογή αθλητή (τρίαθλο, ποδήλατο, τρέξιμο, γυμναστήριο)
+   Συμπλήρωμα του Training Tilt: επιδόσεις από Strava, γυμναστήριο, αγώνες,
+   εξοπλισμός, ιδιωτικά έξοδα, read-only πρόσβαση προπονητή. */
+"use strict";
+
+const CFG = window.PITBOX_CONFIG || {};
+const $ = (s, el = document) => el.querySelector(s);
+const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const main = () => $("#main");
+
+// ------------------------------------------------------------ λεξικά
+const SPORTS = {
+  swim: { n: "Κολύμβηση", ic: "🏊", c: "var(--swim)", hex: "#1c7ed6" },
+  bike: { n: "Ποδήλατο", ic: "🚴", c: "var(--bike)", hex: "#e8590c" },
+  run: { n: "Τρέξιμο", ic: "🏃", c: "var(--run)", hex: "#2b8a3e" },
+  gym: { n: "Δύναμη", ic: "🏋️", c: "var(--gym)", hex: "#7048e8" },
+  other: { n: "Άλλο", ic: "⚡", c: "var(--other)", hex: "#868e96" },
+};
+const sportOf = (t) => {
+  t = t || "";
+  if (/Swim/i.test(t)) return "swim";
+  if (/Ride|Bike|Velomobile|Handcycle|Cycl/i.test(t)) return "bike";
+  if (/Run/i.test(t)) return "run";
+  if (/WeightTraining|Workout|Crossfit|HighIntensity|Pilates|Yoga|Strength/i.test(t)) return "gym";
+  return "other";
+};
+const GEAR_CATS = {
+  swim: "🏊 Κολύμβηση", bike: "🚴 Ποδήλατο", run: "🏃 Τρέξιμο",
+  electronics: "⌚ Ηλεκτρονικά", apparel: "👕 Ένδυση", other: "📦 Λοιπά",
+};
+const EXP_CATS = {
+  equipment: { n: "Εξοπλισμός", ic: "🧰", subs: ["Ποδήλατο", "Παπούτσια", "Στολή/wetsuit", "Ρούχα", "Κράνος", "Ηλεκτρονικά", "Αξεσουάρ"] },
+  maintenance: { n: "Συντήρηση", ic: "🔧", subs: ["Service", "Ανταλλακτικά", "Ελαστικά", "Αλυσίδα/μετάδοση", "Αναρτήσεις"] },
+  entries: { n: "Συμμετοχές", ic: "🎟️", subs: ["Παράβολο αγώνα", "Άδεια/κάρτα ομοσπονδίας", "Ασφάλεια"] },
+  travel: { n: "Μετακινήσεις", ic: "🚗", subs: ["Καύσιμα", "Διόδια", "Πλοίο", "Αεροπλάνο", "Τρένο/ΚΤΕΛ", "Μεταφορά ποδηλάτου", "Στάθμευση"] },
+  lodging: { n: "Διαμονή", ic: "🏨", subs: ["Ξενοδοχείο", "Ενοικιαζόμενο", "Camping"] },
+  nutrition: { n: "Διατροφή", ic: "🍌", subs: ["Συμπληρώματα", "Τζελ/μπάρες", "Φαγητό αγώνα"] },
+  training: { n: "Προπόνηση", ic: "🏊", subs: ["Συνδρομή πισίνας", "Γυμναστήριο", "Προπονητής", "Camp"] },
+  subscriptions: { n: "Συνδρομές", ic: "📱", subs: ["Strava", "Training Tilt", "Zwift", "Άλλη εφαρμογή"] },
+  other: { n: "Λοιπά", ic: "📦", subs: [] },
+};
+const METRICS = {
+  weight: { n: "Βάρος", u: "kg", grp: "body" },
+  bodyfat: { n: "Λίπος", u: "%", grp: "body" },
+  waist: { n: "Μέση", u: "cm", grp: "body" },
+  rhr: { n: "ΗΡ ηρεμίας", u: "bpm", grp: "body" },
+  hrmax: { n: "Μέγιστοι παλμοί", u: "bpm", grp: "body" },
+  ftp: { n: "FTP", u: "W", grp: "perf" },
+  css: { n: "CSS κολύμβησης", u: "s/100m", grp: "perf" },
+  run_threshold: { n: "Ρυθμός κατωφλίου", u: "s/km", grp: "perf" },
+  vo2max: { n: "VO₂max", u: "ml/kg/min", grp: "perf" },
+};
+const RACE_SPORTS = { triathlon: "Τρίαθλο", duathlon: "Δίαθλο", aquathlon: "Ακουάθλο", mtb: "MTB", road: "Δρόμου ποδήλατο", gravel: "Gravel", run: "Τρέξιμο δρόμου", trail: "Ορεινό τρέξιμο", swim: "Κολύμβηση ανοιχτής θάλασσας", other: "Άλλο" };
+const RACE_DIST = { triathlon: ["Super sprint", "Sprint", "Olympic", "70.3", "Ironman", "Ultra"], duathlon: ["Sprint", "Standard", "Long"], run: ["5K", "10K", "Ημιμαραθώνιος", "Μαραθώνιος"], trail: ["<25K", "25-50K", "50K+", "100K+"], mtb: ["XCO", "XCM", "Stage race", "Enduro"] };
+const RACE_STATUS = { idea: "Ιδέα", registered: "Εγγραφή", done: "Ολοκληρώθηκε", dnf: "DNF", dns: "DNS" };
+const MUSCLES = { legs: "Πόδια", glutes: "Γλουτοί", posterior: "Οπίσθια αλυσίδα", chest: "Στήθος", back: "Πλάτη", shoulders: "Ώμοι", arms: "Χέρια", core: "Κορμός", full: "Ολόσωμο" };
+const EQUIP = { barbell: "Μπάρα", dumbbell: "Αλτήρες", kettlebell: "Kettlebell", machine: "Μηχάνημα", cable: "Τροχαλία", bodyweight: "Σωματικό βάρος", band: "Λάστιχο" };
+const KINDS = { strength: "Δύναμη", power: "Ισχύς", plyo: "Πλειομετρικά", core: "Κορμός", mobility: "Κινητικότητα" };
+const PHASES = { base: "Βάση", strength: "Δύναμη", power: "Ισχύς", maintenance: "Συντήρηση (σεζόν)" };
+
+// ------------------------------------------------------------ μορφοποίηση
+const fmtDate = (d) => d ? new Date(d).toLocaleDateString("el-GR", { day: "numeric", month: "short", year: "numeric" }) : "";
+const fmtDay = (d) => new Date(d).toLocaleDateString("el-GR", { weekday: "short", day: "numeric", month: "short" });
+const km = (m) => (Number(m || 0) / 1000).toLocaleString("el-GR", { maximumFractionDigits: 1 });
+const hm = (s) => { s = Math.round(s || 0); const h = Math.floor(s / 3600), m = Math.round((s % 3600) / 60); return h ? `${h}ω ${String(m).padStart(2, "0")}′` : `${m}′`; };
+const hms = (s) => { if (s == null || s === "") return ""; s = Math.round(s); const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), x = s % 60; return (h ? h + ":" + String(m).padStart(2, "0") : m) + ":" + String(x).padStart(2, "0"); };
+const parseHms = (v) => { v = String(v || "").trim(); if (!v) return null; const p = v.split(":").map(Number); if (p.some(isNaN)) return null; return p.reduce((a, b) => a * 60 + b, 0); };
+const eur = (v) => Number(v || 0).toLocaleString("el-GR", { style: "currency", currency: "EUR" });
+const n1 = (v) => Number(v || 0).toLocaleString("el-GR", { maximumFractionDigits: 1 });
+const iso = (d) => { const x = new Date(d); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 10); };
+const today = () => iso(new Date());
+const mondayOf = (d) => { const x = new Date(d); const k = (x.getDay() + 6) % 7; x.setHours(0, 0, 0, 0); x.setDate(x.getDate() - k); return x; };
+const daysBetween = (a, b) => Math.round((new Date(b) - new Date(a)) / 86400000);
+const pace = (secPerKm) => secPerKm ? `${Math.floor(secPerKm / 60)}:${String(Math.round(secPerKm % 60)).padStart(2, "0")}` : "";
+const e1rm = (w, r) => (w && r) ? w * (1 + r / 30) : 0; // Epley
+
+// ------------------------------------------------------------ UI helpers
+function toast(msg, ms = 2600) { const t = $("#toast"); t.textContent = msg; t.classList.remove("hidden"); clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.add("hidden"), ms); }
+function openSheet(title, html, onMount) {
+  $("#sheetTitle").textContent = title; $("#sheetBody").innerHTML = html;
+  $("#sheet").classList.remove("hidden"); onMount && onMount($("#sheetBody"));
+}
+function closeSheet() { $("#sheet").classList.add("hidden"); $("#sheetBody").innerHTML = ""; }
+document.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) closeSheet(); });
+const opts = (obj, sel, blank) => (blank ? `<option value="">${blank}</option>` : "") + Object.entries(obj).map(([k, v]) => `<option value="${esc(k)}" ${String(k) === String(sel ?? "") ? "selected" : ""}>${esc(typeof v === "string" ? v : v.n)}</option>`).join("");
+const formData = (form) => { const o = {}; new FormData(form).forEach((v, k) => { o[k] = v === "" ? null : v; }); $$("input[type=checkbox]", form).forEach((c) => (o[c.name] = c.checked)); return o; };
+function guard(res) { if (res.error) { toast("Σφάλμα: " + res.error.message, 4500); throw res.error; } return res.data; }
+async function fetchAll(build) { let out = [], from = 0; for (;;) { const d = guard(await build().range(from, from + 999)); out = out.concat(d); if (d.length < 1000) break; from += 1000; } return out; }
+
+// ------------------------------------------------------------ γραφήματα (SVG)
+function stackedBars(data, keys, { h = 190, fmt = (v) => v } = {}) {
+  const W = Math.max(320, data.length * 34), pad = 26, max = Math.max(1, ...data.map((d) => keys.reduce((a, k) => a + (d[k] || 0), 0)));
+  const bw = (W - pad) / data.length;
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${h + 22}" width="100%" preserveAspectRatio="none" style="max-height:${h + 22}px">`;
+  [0, .5, 1].forEach((f) => { const y = h - f * (h - 10); s += `<line x1="${pad}" x2="${W}" y1="${y}" y2="${y}" stroke="#eceee9"/><text x="0" y="${y + 4}">${fmt(max * f)}</text>`; });
+  data.forEach((d, i) => {
+    let y = h; const x = pad + i * bw + bw * 0.15, w = bw * 0.7;
+    keys.forEach((k) => { const v = d[k] || 0; if (!v) return; const bh = (v / max) * (h - 10); y -= bh; s += `<rect x="${x}" y="${y}" width="${w}" height="${Math.max(bh - 1, 0.5)}" rx="2" fill="${SPORTS[k]?.hex || "#999"}"><title>${esc(d.label)} · ${esc(SPORTS[k]?.n || k)}: ${fmt(v)}</title></rect>`; });
+    if (data.length <= 16 || i % 2 === 0) s += `<text x="${x + w / 2}" y="${h + 16}" text-anchor="middle">${esc(d.label)}</text>`;
+  });
+  return s + "</svg>";
+}
+function lineChart(points, { h = 170, color = "#7048e8", fmt = (v) => n1(v) } = {}) {
+  if (points.length < 2) return `<div class="empty">Χρειάζονται τουλάχιστον 2 καταγραφές για γράφημα.</div>`;
+  const W = 600, pad = 58, xs = points.map((p) => +new Date(p.x)), ys = points.map((p) => p.y);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs) || x0 + 1, lo = Math.min(...ys), hi = Math.max(...ys), span = hi - lo || 1;
+  const X = (x) => pad + ((x - x0) / (x1 - x0 || 1)) * (W - pad - 8), Y = (y) => 8 + (1 - (y - lo) / span) * (h - 20);
+  let s = `<svg class="chart" viewBox="0 0 ${W} ${h + 16}" width="100%">`;
+  [lo, lo + span / 2, hi].forEach((v) => s += `<line x1="${pad}" x2="${W}" y1="${Y(v)}" y2="${Y(v)}" stroke="#eceee9"/><text x="0" y="${Y(v) + 4}">${fmt(v)}</text>`);
+  s += `<polyline fill="none" stroke="${color}" stroke-width="2.5" stroke-linejoin="round" points="${points.map((p) => X(+new Date(p.x)) + "," + Y(p.y)).join(" ")}"/>`;
+  points.forEach((p) => s += `<circle cx="${X(+new Date(p.x))}" cy="${Y(p.y)}" r="3.5" fill="#fff" stroke="${color}" stroke-width="2"><title>${fmtDate(p.x)}: ${fmt(p.y)}</title></circle>`);
+  s += `<text x="${pad}" y="${h + 14}">${fmtDate(x0)}</text><text x="${W}" y="${h + 14}" text-anchor="end">${fmtDate(x1)}</text>`;
+  return s + "</svg>";
+}
+const legend = (keys) => `<div class="legend">${keys.map((k) => `<span><i class="dot" style="background:${SPORTS[k].hex}"></i>${SPORTS[k].n}</span>`).join("")}</div>`;
+
+// ------------------------------------------------------------ κατάσταση
+let sb = null, me = null, profile = null, coachOf = []; // coachOf: αθλητές που προπονώ
+const cache = {};
+async function loadLinks() {
+  const d = guard(await sb.rpc("linked_profiles"));
+  coachOf = d.filter((x) => x.i_am === "coach");
+  cache.myCoaches = d.filter((x) => x.i_am === "athlete");
+}
+
+// ------------------------------------------------------------ πλοήγηση
+const NAV = [
+  { grp: null, items: [["home", "🏠", "Αρχική"]] },
+  { grp: "Επιδόσεις", items: [["perf", "📈", "Προπόνηση"], ["gym", "🏋️", "Γυμναστήριο"], ["races", "🏁", "Αγώνες"]] },
+  { grp: "🔒 Ιδιωτικά", items: [["gear", "🧰", "Εξοπλισμός"], ["exp", "💶", "Έξοδα"]] },
+  { grp: null, items: [["settings", "⚙️", "Ρυθμίσεις"]] },
+];
+function renderNav(route) {
+  const top = route.split("/")[0];
+  let html = NAV.map((g) => (g.grp ? `<div class="grp">${g.grp}</div>` : "") + g.items.map(([r, ic, n]) => `<a href="#/${r}" class="${top === r ? "on" : ""}"><span class="ic">${ic}</span>${n}</a>`).join("")).join("");
+  if (coachOf.length) {
+    html += `<div class="grp">👥 Οι αθλητές μου</div>` + coachOf.map((a) => `<a href="#/coach/${a.other_id}" class="${route.startsWith("coach/" + a.other_id) ? "on" : ""}"><span class="ic">👤</span>${esc(a.full_name || "Αθλητής")}</a>`).join("");
+  }
+  $("#nav").innerHTML = html;
+  $("#sideFoot").innerHTML = `${esc(profile?.full_name || me?.email || "")}<br><button id="logout">Αποσύνδεση</button>`;
+  $("#logout").onclick = async () => { await sb.auth.signOut(); location.hash = ""; location.reload(); };
+  const tb = [["home", "🏠", "Αρχική"], ["perf", "📈", "Προπόνηση"], ["gym", "🏋️", "Γυμν/ριο"], ["races", "🏁", "Αγώνες"], ["menu", "☰", "Μενού"]];
+  $("#tabbar").innerHTML = tb.map(([r, ic, n]) => `<a href="${r === "menu" ? "javascript:void 0" : "#/" + r}" data-r="${r}" class="${top === r ? "on" : ""}"><span class="ic">${ic}</span>${n}</a>`).join("");
+  $('#tabbar [data-r="menu"]').onclick = () => $("#side").classList.toggle("open");
+  $$("#nav a").forEach((a) => a.addEventListener("click", () => $("#side").classList.remove("open")));
+}
+const tabs = (base, list, cur) => `<div class="tabs">${list.map(([k, n]) => `<a href="#/${base}/${k}" class="${cur === k ? "on" : ""}">${n}</a>`).join("")}</div>`;
+
+async function route() {
+  const r = (location.hash.replace(/^#\/?/, "") || "home");
+  renderNav(r);
+  const [a, b, c] = r.split("/");
+  main().innerHTML = `<div class="loading">Φόρτωση…</div>`;
+  window.scrollTo(0, 0);
+  try {
+    const views = { home: vHome, perf: vPerf, gym: vGym, races: vRaces, gear: vGear, exp: vExp, settings: vSettings, coach: vCoach };
+    await (views[a] || vHome)(b, c);
+  } catch (e) { console.error(e); main().innerHTML = `<div class="card">Κάτι πήγε στραβά: ${esc(e.message || e)}</div>`; }
+}
+window.addEventListener("hashchange", route);
+
+// ============================================================ ΑΡΧΙΚΗ
+async function vHome() {
+  const mon = mondayOf(new Date()), start = iso(mon);
+  const monthStart = today().slice(0, 8) + "01", yearStart = today().slice(0, 4) + "-01-01";
+  const [acts, races, exps, gear, comps, gymS] = await Promise.all([
+    sb.from("activities").select("*").eq("user_id", me.id).gte("start_date", iso(new Date(+mon - 7 * 86400000))).order("start_date", { ascending: false }).then(guard),
+    sb.from("races").select("*").eq("user_id", me.id).gte("date", today()).neq("status", "dns").order("date").limit(3).then(guard),
+    sb.from("expenses").select("amount,date").eq("user_id", me.id).gte("date", yearStart).then(guard),
+    loadGearWithKm(me.id, true),
+    sb.from("gear_components").select("*").eq("user_id", me.id).eq("done", false).then(guard),
+    sb.from("gym_sessions").select("id,duration_min").eq("user_id", me.id).gte("date", start).then(guard),
+  ]);
+  const wk = {}, prev = {};
+  acts.forEach((a) => { const s = sportOf(a.sport_type); const tgt = a.start_date >= start ? wk : prev; tgt[s] = tgt[s] || { t: 0, d: 0, n: 0 }; tgt[s].t += a.moving_time_s; tgt[s].d += +a.distance_m; tgt[s].n++; });
+  const tot = Object.values(wk).reduce((x, v) => x + v.t, 0), totPrev = Object.values(prev).reduce((x, v) => x + v.t, 0);
+  const monthExp = exps.filter((e) => e.date >= monthStart).reduce((x, e) => x + +e.amount, 0), yearExp = exps.reduce((x, e) => x + +e.amount, 0);
+  const alerts = componentAlerts(comps, gear).concat(gearAlerts(gear));
+  const nr = races[0];
+
+  main().innerHTML = `
+    <h1>Η εβδομάδα σου</h1>
+    <p class="sub">Εβδομάδα από ${fmtDate(mon)} · ${hm(tot)} προπόνηση${totPrev ? ` (προηγ. ${hm(totPrev)})` : ""}</p>
+    <div class="grid g4">
+      ${["swim", "bike", "run", "gym"].map((s) => { const v = { ...(wk[s] || { t: 0, d: 0, n: 0 }) }; if (s === "gym") v.t = Math.max(v.t, gymS.reduce((a, g) => a + (g.duration_min || 0) * 60, 0)); return `<div class="card kpi"><div class="lbl"><i class="dot" style="background:${SPORTS[s].hex}"></i>${SPORTS[s].n}</div><div class="val num">${hm(v.t)}</div><div class="foot">${s === "gym" ? `${gymS.length} καταγραφές στο γυμναστήριο` : km(v.d) + " km · " + v.n + "×"}</div></div>`; }).join("")}
+    </div>
+    <div class="grid g2" style="margin-top:14px">
+      <div class="card click" onclick="location.hash='#/races'">
+        <div class="kpi"><div class="lbl">🏁 Επόμενος αγώνας</div>
+        ${nr ? `<div class="val">${daysBetween(today(), nr.date)} <small>ημέρες</small></div><div class="foot"><b>${esc(nr.name)}</b> <span class="tag ${nr.priority}">${nr.priority}</span> · ${fmtDate(nr.date)}</div>` : `<div class="foot" style="margin-top:8px">Δεν έχει προγραμματιστεί αγώνας.</div>`}</div>
+      </div>
+      <div class="card click" onclick="location.hash='#/exp'">
+        <div class="kpi"><div class="lbl">💶 Έξοδα <span class="lock">🔒</span></div><div class="val num">${eur(monthExp)}</div><div class="foot">αυτόν τον μήνα · ${eur(yearExp)} φέτος</div></div>
+      </div>
+    </div>
+    ${alerts.length ? `<h2>🔧 Ειδοποιήσεις εξοπλισμού</h2><div class="list">${alerts.map((a) => `<div class="row click" onclick="location.hash='#/gear'"><div class="main"><div class="t">${esc(a.title)}</div><div class="s">${esc(a.sub)}</div></div><span class="tag ${a.lvl}">${a.lvl === "bad" ? "Αλλαγή" : "Σύντομα"}</span></div>`).join("")}</div>` : ""}
+    <h2>Τελευταίες δραστηριότητες</h2>
+    ${actList(acts.slice(0, 6))}
+    ${acts.length ? "" : stravaHint()}
+  `;
+}
+function stravaHint() { return `<div class="note" style="margin-top:12px">Δεν υπάρχουν δραστηριότητες. Σύνδεσε το Strava από τις <a href="#/settings">Ρυθμίσεις</a>.</div>`; }
+
+function actList(acts) {
+  if (!acts.length) return `<div class="list"><div class="empty">Καμία δραστηριότητα</div></div>`;
+  return `<div class="list">${acts.map((a) => {
+    const s = sportOf(a.sport_type), sp = SPORTS[s];
+    const extra = [a.elevation_m > 20 ? `↑${Math.round(a.elevation_m)} m` : "", a.avg_hr ? `♥ ${Math.round(a.avg_hr)}` : "", a.weighted_watts ? `${Math.round(a.weighted_watts)} W NP` : (a.avg_watts ? `${Math.round(a.avg_watts)} W` : ""), s === "run" && a.distance_m > 0 ? pace(a.moving_time_s / (a.distance_m / 1000)) + "/km" : "", s === "swim" && a.distance_m > 0 ? pace(a.moving_time_s / (a.distance_m / 100)) + "/100m" : ""].filter(Boolean).join(" · ");
+    return `<div class="row"><div class="sport-ic" style="background:${sp.hex}1a">${sp.ic}</div><div class="main"><div class="t">${esc(a.name)}</div><div class="s">${fmtDay(a.start_date)}${a.trainer ? " · indoor" : ""}${extra ? " · " + extra : ""}</div></div><div class="r num">${a.distance_m > 0 ? km(a.distance_m) + " km<br>" : ""}<span class="muted">${hm(a.moving_time_s)}</span></div></div>`;
+  }).join("")}</div>`;
+}
+
+// ============================================================ ΠΡΟΠΟΝΗΣΗ
+async function vPerf(tab = "list") {
+  const head = `<div class="page-head"><div><h1>Προπόνηση</h1><p class="sub" style="margin:0">Από Strava · ορατά μόνο σε σένα <span class="lock">🔒</span></p></div><button class="btn" id="syncBtn">↻ Συγχρονισμός</button></div>`
+    + tabs("perf", [["list", "Δραστηριότητες"], ["stats", "Στατιστικά"], ["metrics", "Μετρήσεις"]], tab);
+  if (tab === "stats") return perfStats(head);
+  if (tab === "metrics") return perfMetrics(head, me.id, false);
+  const filt = cache.actFilter || "all";
+  const acts = await fetchAll(() => sb.from("activities").select("*").eq("user_id", me.id).order("start_date", { ascending: false }).limit(400));
+  const shown = acts.filter((a) => filt === "all" || sportOf(a.sport_type) === filt).slice(0, 150);
+  main().innerHTML = head + `<div class="chips">${[["all", "Όλα"], ...Object.entries(SPORTS).map(([k, v]) => [k, v.ic + " " + v.n])].map(([k, n]) => `<button class="chip ${filt === k ? "on" : ""}" data-f="${k}">${n}</button>`).join("")}</div>` + actList(shown) + (acts.length ? "" : stravaHint());
+  $$("[data-f]").forEach((b) => b.onclick = () => { cache.actFilter = b.dataset.f; route(); });
+  $("#syncBtn").onclick = () => stravaSync(false);
+}
+
+async function perfStats(head) {
+  const mode = cache.statMode || "weeks";
+  const since = mode === "weeks" ? new Date(+mondayOf(new Date()) - 11 * 7 * 86400000) : new Date(new Date().getFullYear() - 1, new Date().getMonth() + 1, 1);
+  const acts = await fetchAll(() => sb.from("activities").select("sport_type,start_date,moving_time_s,distance_m,elevation_m").eq("user_id", me.id).gte("start_date", since.toISOString()).order("start_date"));
+  const buckets = [];
+  if (mode === "weeks") for (let i = 0; i < 12; i++) { const d = new Date(+since + i * 7 * 86400000); buckets.push({ key: iso(d), label: d.getDate() + "/" + (d.getMonth() + 1) }); }
+  else for (let i = 0; i < 12; i++) { const d = new Date(since.getFullYear(), since.getMonth() + i, 1); buckets.push({ key: iso(d).slice(0, 7), label: d.toLocaleDateString("el-GR", { month: "short" }) }); }
+  const idx = Object.fromEntries(buckets.map((b, i) => [b.key, i]));
+  const byS = {};
+  acts.forEach((a) => {
+    const k = mode === "weeks" ? iso(mondayOf(a.start_date)) : iso(a.start_date).slice(0, 7);
+    const i = idx[k]; const s = sportOf(a.sport_type);
+    if (i != null) buckets[i][s] = (buckets[i][s] || 0) + a.moving_time_s / 3600;
+    byS[s] = byS[s] || { n: 0, t: 0, d: 0, e: 0 }; Object.assign(byS[s], { n: byS[s].n + 1, t: byS[s].t + a.moving_time_s, d: byS[s].d + +a.distance_m, e: byS[s].e + +a.elevation_m });
+  });
+  const keys = ["swim", "bike", "run", "gym", "other"];
+  main().innerHTML = head + `
+    <div class="chips">${[["weeks", "12 εβδομάδες"], ["months", "12 μήνες"]].map(([k, n]) => `<button class="chip ${mode === k ? "on" : ""}" data-m="${k}">${n}</button>`).join("")}</div>
+    <div class="card"><div class="lbl2" style="margin-bottom:8px">Ώρες προπόνησης ανά ${mode === "weeks" ? "εβδομάδα" : "μήνα"}</div>${stackedBars(buckets, keys, { fmt: (v) => n1(v) + "ω" })}${legend(keys)}</div>
+    <h2>Σύνολα περιόδου</h2>
+    <div class="tblwrap"><table class="t"><thead><tr><th>Άθλημα</th><th class="n">Φορές</th><th class="n">Ώρες</th><th class="n">km</th><th class="n">Υψομετρική</th></tr></thead><tbody>
+    ${keys.filter((k) => byS[k]).map((k) => `<tr><td>${SPORTS[k].ic} ${SPORTS[k].n}</td><td class="n">${byS[k].n}</td><td class="n">${n1(byS[k].t / 3600)}</td><td class="n">${k === "gym" ? "–" : km(byS[k].d)}</td><td class="n">${k === "bike" || k === "run" ? Math.round(byS[k].e).toLocaleString("el-GR") + " m" : "–"}</td></tr>`).join("") || `<tr><td colspan="5" class="muted">Καμία δραστηριότητα</td></tr>`}
+    </tbody></table></div>
+    <p class="muted" style="font-size:12.5px;margin-top:10px">Τα στοιχεία προέρχονται από το Strava. Οι ώρες είναι moving time.</p>`;
+  $$("[data-m]").forEach((b) => b.onclick = () => { cache.statMode = b.dataset.m; route(); });
+  $("#syncBtn").onclick = () => stravaSync(false);
+}
+
+async function perfMetrics(head, uid, readonly) {
+  const rows = guard(await sb.from("metrics").select("*").eq("user_id", uid).order("date", { ascending: false }));
+  const byK = {}; rows.forEach((r) => (byK[r.kind] = byK[r.kind] || []).push(r));
+  const sel = cache.metricSel && byK[cache.metricSel] ? cache.metricSel : Object.keys(byK)[0];
+  const fmtM = (k, v) => (k === "css" || k === "run_threshold") ? pace(v) : n1(v);
+  const html = `${head}
+    <div class="page-head"><div class="muted">Βάρος, σωματομετρήσεις και κατώφλια (FTP, CSS, ρυθμός). ${readonly ? "" : "Ο προπονητής σου τα βλέπει αν το έχεις επιτρέψει."}</div>${readonly ? "" : `<button class="btn pri" id="addM">+ Μέτρηση</button>`}</div>
+    <div class="grid g4">${Object.keys(METRICS).filter((k) => byK[k]).map((k) => { const l = byK[k][0], p = byK[k][1]; const diff = p ? l.value - p.value : null; return `<div class="card kpi click" data-k="${k}" style="${k === sel ? "border-color:var(--ink)" : ""}"><div class="lbl">${METRICS[k].n}</div><div class="val num">${fmtM(k, l.value)} <small>${METRICS[k].u}</small></div><div class="foot">${fmtDate(l.date)}${diff ? ` · ${diff > 0 ? "+" : "−"}${fmtM(k, Math.abs(diff))}` : ""}</div></div>`; }).join("") || `<div class="card empty">Καμία μέτρηση ακόμα</div>`}</div>
+    ${sel ? `<h2>${METRICS[sel]?.n || sel}</h2><div class="card">${lineChart(byK[sel].slice().reverse().map((r) => ({ x: r.date, y: +r.value })), { fmt: (v) => fmtM(sel, v) })}</div>
+    <div class="list" style="margin-top:12px">${byK[sel].map((r) => `<div class="row"><div class="main"><div class="t num">${fmtM(sel, r.value)} ${METRICS[sel]?.u || ""}</div><div class="s">${fmtDate(r.date)}${r.note ? " · " + esc(r.note) : ""}</div></div>${readonly ? "" : `<button class="icon" data-del="${r.id}">🗑</button>`}</div>`).join("")}</div>` : ""}`;
+  main().innerHTML = html;
+  $$("[data-k]").forEach((c) => c.onclick = () => { cache.metricSel = c.dataset.k; route(); });
+  if (readonly) return;
+  $("#syncBtn") && ($("#syncBtn").onclick = () => stravaSync(false));
+  $$("[data-del]").forEach((b) => b.onclick = async () => { if (!confirm("Διαγραφή μέτρησης;")) return; guard(await sb.from("metrics").delete().eq("id", b.dataset.del)); route(); });
+  $("#addM").onclick = () => openSheet("Νέα μέτρηση", `<form id="mf">
+    <div class="frow"><div class="f"><label>Τι μετράς</label><select name="kind">${opts(Object.fromEntries(Object.entries(METRICS).map(([k, v]) => [k, v.n + " (" + v.u + ")"])), sel)}</select></div><div class="f"><label>Ημερομηνία</label><input type="date" name="date" value="${today()}"></div></div>
+    <div class="f"><label>Τιμή <span class="muted" id="mhint"></span></label><input name="value" required inputmode="decimal" placeholder="π.χ. 78.4 ή 1:42"></div>
+    <div class="f"><label>Σημείωση</label><input name="note" placeholder="π.χ. ramp test, πρωί νηστικός"></div>
+    <button class="btn pri">Αποθήκευση</button></form>`, (el) => {
+    const hint = () => { const k = $("[name=kind]", el).value; $("#mhint", el).textContent = (k === "css" || k === "run_threshold") ? "(λεπτά:δευτερόλεπτα, π.χ. 1:42)" : ""; };
+    $("[name=kind]", el).onchange = hint; hint();
+    $("#mf", el).onsubmit = async (e) => {
+      e.preventDefault(); const d = formData(e.target);
+      const v = String(d.value).includes(":") ? parseHms(d.value) : Number(String(d.value).replace(",", "."));
+      if (!isFinite(v)) return toast("Μη έγκυρη τιμή");
+      guard(await sb.from("metrics").insert({ ...d, value: v })); cache.metricSel = d.kind; closeSheet(); route();
+    };
+  });
+}
+
+// ============================================================ STRAVA
+function stravaConnect() {
+  if (!CFG.STRAVA_CLIENT_ID) return toast("Λείπει το STRAVA_CLIENT_ID στο config.js");
+  const redirect = location.origin + location.pathname;
+  location.href = `https://www.strava.com/oauth/authorize?client_id=${encodeURIComponent(CFG.STRAVA_CLIENT_ID)}&response_type=code&approval_prompt=auto&scope=read,activity:read_all,profile:read_all&state=strava&redirect_uri=${encodeURIComponent(redirect)}`;
+}
+async function stravaCall(action, extra = {}) {
+  const { data, error } = await sb.functions.invoke("strava", { body: { action, ...extra } });
+  if (error) { let msg = error.message; try { msg = (await error.context.json()).error || msg; } catch (_) {} throw new Error(msg); }
+  if (data?.error) throw new Error(data.error);
+  return data;
+}
+async function stravaSync(full) {
+  toast(full ? "Λήψη όλου του ιστορικού… (μπορεί να πάρει λίγο)" : "Συγχρονισμός με Strava…", 60000);
+  try { const r = await stravaCall("sync", { full }); toast(`✓ ${r.imported} δραστηριότητες${r.gearAdded ? ` · ${r.gearAdded} νέος εξοπλισμός` : ""}`); route(); }
+  catch (e) { toast("Strava: " + e.message, 5000); }
+}
+async function handleStravaReturn() {
+  const p = new URLSearchParams(location.search);
+  if (p.get("state") !== "strava") return;
+  history.replaceState(null, "", location.pathname + "#/settings");
+  if (p.get("error")) return toast("Η σύνδεση με Strava ακυρώθηκε");
+  if (!(p.get("scope") || "").includes("activity:read")) toast("Δεν δόθηκε πρόσβαση στις δραστηριότητες. Ξαναδοκίμασε και τσέκαρε όλα τα κουτάκια.", 6000);
+  try { await stravaCall("exchange", { code: p.get("code") }); toast("✓ Συνδέθηκε το Strava"); await stravaSync(true); }
+  catch (e) { toast("Strava: " + e.message, 6000); }
+}
+
+// ============================================================ ΓΥΜΝΑΣΤΗΡΙΟ
+async function loadExercises() {
+  if (!cache.ex) cache.ex = guard(await sb.from("gym_exercises").select("*").order("name"));
+  cache.exById = Object.fromEntries(cache.ex.map((e) => [e.id, e]));
+  return cache.ex;
+}
+async function vGym(tab = "log", id) {
+  const head = `<div class="page-head"><div><h1>Γυμναστήριο</h1><p class="sub" style="margin:0">Καταγραφή σετ, πρόοδος δύναμης, βιβλιοθήκη ασκήσεων</p></div><button class="btn acc" id="newSes">+ Νέα προπόνηση</button></div>`
+    + tabs("gym", [["log", "Προπονήσεις"], ["progress", "Πρόοδος"], ["library", "Ασκήσεις"]], tab === "session" ? "log" : tab);
+  await loadExercises();
+  const bind = () => { $("#newSes").onclick = () => sessionForm(); };
+  if (tab === "session") return gymSession(head, id, me.id, false).then(bind);
+  if (tab === "progress") return gymProgress(head, me.id).then(bind);
+  if (tab === "library") return gymLibrary(head).then(bind);
+  await gymLog(head, me.id, false); bind();
+}
+
+async function gymLog(head, uid, readonly, base = "#/gym/session/") {
+  const ses = guard(await sb.from("gym_sessions").select("*, gym_sets(exercise_id,reps,weight_kg)").eq("user_id", uid).order("date", { ascending: false }).limit(100));
+  const wk = mondayOf(new Date()); const thisWeek = ses.filter((s) => new Date(s.date) >= wk);
+  main().innerHTML = head + `
+    <div class="grid g4">
+      <div class="card kpi"><div class="lbl">Αυτή την εβδομάδα</div><div class="val num">${thisWeek.length}</div><div class="foot">προπονήσεις</div></div>
+      <div class="card kpi"><div class="lbl">Όγκος εβδομάδας</div><div class="val num">${Math.round(thisWeek.reduce((a, s) => a + vol(s.gym_sets), 0)).toLocaleString("el-GR")} <small>kg</small></div><div class="foot">σετ × επαν. × κιλά</div></div>
+      <div class="card kpi"><div class="lbl">Τελευταία</div><div class="val" style="font-size:18px">${ses[0] ? fmtDay(ses[0].date) : "–"}</div><div class="foot">${ses[0] ? esc(ses[0].title || "") : ""}</div></div>
+    </div>
+    <h2>Ιστορικό</h2>
+    <div class="list">${ses.map((s) => { const exs = [...new Set(s.gym_sets.map((x) => x.exercise_id))]; return `<div class="row click" onclick="location.hash='${base}${s.id}'"><div class="sport-ic" style="background:#7048e81a">🏋️</div><div class="main"><div class="t">${esc(s.title || "Προπόνηση δύναμης")} ${s.phase ? `<span class="tag">${PHASES[s.phase] || s.phase}</span>` : ""}</div><div class="s">${fmtDay(s.date)} · ${exs.length} ασκήσεις · ${s.gym_sets.length} σετ${s.duration_min ? " · " + s.duration_min + "′" : ""}${s.rpe ? " · RPE " + s.rpe : ""}</div><div class="s">${exs.slice(0, 4).map((e) => esc(cache.exById[e]?.name || "")).join(", ")}${exs.length > 4 ? "…" : ""}</div></div><div class="r num">${Math.round(vol(s.gym_sets)).toLocaleString("el-GR")} kg</div></div>`; }).join("") || `<div class="empty">Καμία προπόνηση ακόμα${readonly ? "" : ". Πάτα «+ Νέα προπόνηση»."}</div>`}</div>`;
+}
+const vol = (sets) => (sets || []).reduce((a, x) => a + (x.reps || 0) * (x.weight_kg || 0), 0);
+
+async function gymSession(head, id, uid, readonly) {
+  const s = guard(await sb.from("gym_sessions").select("*, gym_sets(*)").eq("id", id).single());
+  const groups = {}; s.gym_sets.sort((a, b) => a.set_no - b.set_no).forEach((x) => (groups[x.exercise_id] = groups[x.exercise_id] || []).push(x));
+  main().innerHTML = head + `
+    <div class="card"><div class="page-head" style="margin:0"><div><h3>${esc(s.title || "Προπόνηση δύναμης")}</h3><div class="muted">${fmtDay(s.date)}${s.phase ? " · " + PHASES[s.phase] : ""}${s.duration_min ? " · " + s.duration_min + "′" : ""}${s.rpe ? " · RPE " + s.rpe : ""}</div></div>
+    ${readonly ? "" : `<div class="btns"><button class="btn sm" id="edS">Επεξεργασία</button><button class="btn sm" id="cpS">Επανάληψη</button><button class="btn sm danger" id="dlS">Διαγραφή</button></div>`}</div>
+    ${s.notes ? `<p>${esc(s.notes)}</p>` : ""}</div>
+    ${Object.entries(groups).map(([ex, sets]) => `<div class="card" style="margin-top:10px"><b>${esc(cache.exById[ex]?.name || "?")}</b> <span class="muted" style="font-size:12.5px">${esc(MUSCLES[cache.exById[ex]?.muscle_group] || "")}</span>
+      <table class="t" style="margin-top:6px"><thead><tr><th>Σετ</th><th class="n">Επαν.</th><th class="n">Κιλά</th><th class="n">RPE</th><th class="n">e1RM</th></tr></thead><tbody>
+      ${sets.map((x) => `<tr><td>${x.set_no}${x.side ? " " + x.side : ""}</td><td class="n">${x.reps ?? (x.duration_s ? x.duration_s + "″" : "–")}</td><td class="n">${x.weight_kg ?? "–"}</td><td class="n">${x.rpe ?? ""}</td><td class="n">${x.weight_kg && x.reps ? n1(e1rm(x.weight_kg, x.reps)) : ""}</td></tr>`).join("")}</tbody></table></div>`).join("")}`;
+  if (readonly) return;
+  $("#edS").onclick = () => sessionForm(s);
+  $("#cpS").onclick = () => sessionForm({ ...s, id: null, date: today() });
+  $("#dlS").onclick = async () => { if (!confirm("Διαγραφή προπόνησης;")) return; guard(await sb.from("gym_sessions").delete().eq("id", s.id)); location.hash = "#/gym"; };
+}
+
+async function lastSetsFor(exId, beforeDate) {
+  const d = guard(await sb.from("gym_sets").select("reps,weight_kg,rpe,set_no,gym_sessions!inner(date)").eq("user_id", me.id).eq("exercise_id", exId).lt("gym_sessions.date", beforeDate || "9999-12-31").order("id").limit(500));
+  if (!d.length) return null;
+  d.sort((a, b) => b.gym_sessions.date.localeCompare(a.gym_sessions.date));
+  const last = d[0].gym_sessions.date; return { date: last, sets: d.filter((x) => x.gym_sessions.date === last).sort((a, b) => a.set_no - b.set_no) };
+}
+
+function exOptions(sel) {
+  const g = {}; cache.ex.forEach((e) => (g[e.muscle_group] = g[e.muscle_group] || []).push(e));
+  return `<option value="">— Επιλογή άσκησης —</option>` + Object.entries(g).map(([m, list]) => `<optgroup label="${esc(MUSCLES[m] || m)}">${list.map((e) => `<option value="${e.id}" ${e.id === sel ? "selected" : ""}>${esc(e.name)}${e.user_id ? " ★" : ""}</option>`).join("")}</optgroup>`).join("");
+}
+
+function sessionForm(s = null) {
+  const blocks = []; // [{ex, sets:[{reps,weight_kg,rpe}]}]
+  if (s?.gym_sets) { const g = {}; s.gym_sets.slice().sort((a, b) => a.set_no - b.set_no).forEach((x) => { if (!g[x.exercise_id]) { g[x.exercise_id] = { ex: x.exercise_id, sets: [] }; blocks.push(g[x.exercise_id]); } g[x.exercise_id].sets.push({ reps: x.reps, weight_kg: x.weight_kg, rpe: x.rpe }); }); }
+  openSheet(s?.id ? "Επεξεργασία προπόνησης" : "Νέα προπόνηση δύναμης", `<form id="sf">
+    <div class="frow"><div class="f"><label>Ημερομηνία</label><input type="date" name="date" value="${s?.date || today()}"></div><div class="f"><label>Τίτλος</label><input name="title" value="${esc(s?.title || "")}" placeholder="π.χ. Δύναμη Α – πόδια"></div></div>
+    <div class="frow"><div class="f"><label>Φάση</label><select name="phase">${opts(PHASES, s?.phase, "—")}</select></div><div class="f"><label>Διάρκεια (λεπτά)</label><input type="number" name="duration_min" value="${s?.duration_min ?? ""}"></div><div class="f"><label>RPE συνεδρίας (1-10)</label><input type="number" step="0.5" min="1" max="10" name="rpe" value="${s?.rpe ?? ""}"></div></div>
+    <div id="blocks"></div>
+    <div class="btns" style="margin-bottom:14px"><select id="addEx" style="max-width:340px">${exOptions()}</select><button type="button" class="btn sm" id="timerBtn">⏱ Διάλειμμα</button></div>
+    <div class="f"><label>Σημειώσεις</label><textarea name="notes" placeholder="τεχνική, ενοχλήσεις, αίσθηση">${esc(s?.notes || "")}</textarea></div>
+    <button class="btn pri">Αποθήκευση</button></form>`, (el) => {
+    const draw = async () => {
+      const box = $("#blocks", el);
+      box.innerHTML = blocks.map((b, bi) => `<div class="exblock" data-b="${bi}"><header><b>${esc(cache.exById[b.ex]?.name)}</b><button type="button" class="icon" data-rmb="${bi}">✕</button></header><div class="prev" id="prev${bi}"></div>
+        <div class="setrow sethead"><span>#</span><span>Επαν.</span><span>Κιλά</span><span>RPE</span><span></span></div>
+        ${b.sets.map((x, si) => `<div class="setrow"><span class="no">${si + 1}</span><input inputmode="numeric" data-f="reps" data-b="${bi}" data-s="${si}" value="${x.reps ?? ""}"><input inputmode="decimal" data-f="weight_kg" data-b="${bi}" data-s="${si}" value="${x.weight_kg ?? ""}"><input inputmode="decimal" data-f="rpe" data-b="${bi}" data-s="${si}" value="${x.rpe ?? ""}"><button type="button" class="icon" data-rms="${bi}.${si}">−</button></div>`).join("")}
+        <button type="button" class="btn sm" data-adds="${bi}">+ Σετ</button></div>`).join("");
+      $$("[data-f]", box).forEach((i) => i.oninput = () => { const v = i.value.replace(",", "."); blocks[i.dataset.b].sets[i.dataset.s][i.dataset.f] = v === "" ? null : Number(v); });
+      $$("[data-adds]", box).forEach((b) => b.onclick = () => { const bl = blocks[b.dataset.adds]; bl.sets.push({ ...(bl.sets[bl.sets.length - 1] || {}) }); draw(); });
+      $$("[data-rms]", box).forEach((b) => b.onclick = () => { const [bi, si] = b.dataset.rms.split(".").map(Number); blocks[bi].sets.splice(si, 1); draw(); });
+      $$("[data-rmb]", box).forEach((b) => b.onclick = () => { blocks.splice(+b.dataset.rmb, 1); draw(); });
+      blocks.forEach(async (b, bi) => { const p = await lastSetsFor(b.ex, $("[name=date]", el).value); const t = $("#prev" + bi, el); if (t) t.textContent = p ? `Προηγούμενη φορά (${fmtDate(p.date)}): ${p.sets.map((x) => `${x.reps ?? "–"}×${x.weight_kg ?? 0}kg`).join(", ")}` : "Πρώτη φορά"; });
+    };
+    $("#addEx", el).onchange = async (e) => {
+      const ex = e.target.value; if (!ex) return; e.target.value = "";
+      const p = await lastSetsFor(ex, $("[name=date]", el).value);
+      blocks.push({ ex, sets: p ? p.sets.map((x) => ({ reps: x.reps, weight_kg: x.weight_kg })) : [{ reps: 10, weight_kg: null }, { reps: 10, weight_kg: null }, { reps: 10, weight_kg: null }] });
+      draw();
+    };
+    $("#timerBtn", el).onclick = () => restTimer(90);
+    draw();
+    $("#sf", el).onsubmit = async (e) => {
+      e.preventDefault(); const d = formData(e.target);
+      if (!blocks.length) return toast("Πρόσθεσε τουλάχιστον μία άσκηση");
+      let sid = s?.id;
+      if (sid) { guard(await sb.from("gym_sessions").update(d).eq("id", sid)); guard(await sb.from("gym_sets").delete().eq("session_id", sid)); }
+      else sid = guard(await sb.from("gym_sessions").insert(d).select("id").single()).id;
+      const rows = blocks.flatMap((b) => b.sets.filter((x) => x.reps != null || x.weight_kg != null).map((x, i) => ({ session_id: sid, exercise_id: b.ex, set_no: i + 1, reps: x.reps, weight_kg: x.weight_kg, rpe: x.rpe })));
+      if (rows.length) guard(await sb.from("gym_sets").insert(rows));
+      closeSheet(); toast("✓ Αποθηκεύτηκε"); location.hash = "#/gym/session/" + sid; route();
+    };
+  });
+}
+
+function restTimer(sec) {
+  const el = $("#timer"); clearInterval(restTimer._i); let left = sec;
+  const draw = () => { el.innerHTML = `<span>${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}</span><button data-t="60">60</button><button data-t="90">90</button><button data-t="120">120</button><button data-t="0">✕</button>`; $$("[data-t]", el).forEach((b) => b.onclick = () => +b.dataset.t ? restTimer(+b.dataset.t) : (clearInterval(restTimer._i), el.classList.add("hidden"))); };
+  el.classList.remove("hidden"); draw();
+  restTimer._i = setInterval(() => { left--; if (left <= 0) { clearInterval(restTimer._i); el.innerHTML = "<span>Πάμε! 💪</span>"; navigator.vibrate?.([200, 100, 200]); setTimeout(() => el.classList.add("hidden"), 3000); return; } draw(); }, 1000);
+}
+
+async function gymProgress(head, uid) {
+  const sets = await fetchAll(() => sb.from("gym_sets").select("exercise_id,reps,weight_kg,gym_sessions!inner(date)").eq("user_id", uid));
+  const byEx = {}; sets.forEach((x) => (byEx[x.exercise_id] = byEx[x.exercise_id] || []).push(x));
+  const exIds = Object.keys(byEx).sort((a, b) => byEx[b].length - byEx[a].length);
+  const sel = cache.progEx && byEx[cache.progEx] ? cache.progEx : exIds[0];
+  let chart = "", prs = "";
+  if (sel) {
+    const best = {}; byEx[sel].forEach((x) => { const d = x.gym_sessions.date, v = e1rm(x.weight_kg, x.reps); if (v > (best[d] || 0)) best[d] = v; });
+    const pts = Object.entries(best).sort().map(([x, y]) => ({ x, y }));
+    chart = lineChart(pts, { fmt: (v) => n1(v) + " kg" });
+    const maxW = byEx[sel].reduce((m, x) => (x.weight_kg || 0) > (m?.weight_kg || 0) ? x : m, null);
+    const maxE = byEx[sel].reduce((m, x) => e1rm(x.weight_kg, x.reps) > e1rm(m?.weight_kg, m?.reps) ? x : m, null);
+    prs = `<div class="grid g3" style="margin-top:12px"><div class="card kpi"><div class="lbl">Εκτιμ. 1RM (καλύτερο)</div><div class="val num">${n1(e1rm(maxE?.weight_kg, maxE?.reps))} <small>kg</small></div><div class="foot">${maxE ? `${maxE.reps}×${maxE.weight_kg}kg · ${fmtDate(maxE.gym_sessions.date)}` : ""}</div></div><div class="card kpi"><div class="lbl">Μεγαλύτερο βάρος</div><div class="val num">${maxW?.weight_kg ?? "–"} <small>kg</small></div><div class="foot">${maxW ? fmtDate(maxW.gym_sessions.date) : ""}</div></div><div class="card kpi"><div class="lbl">Σύνολο σετ</div><div class="val num">${byEx[sel].length}</div></div></div>`;
+  }
+  // όγκος σετ ανά μυϊκή ομάδα, 8 εβδομάδες
+  const start = new Date(+mondayOf(new Date()) - 7 * 7 * 86400000); const weeks = [...Array(8)].map((_, i) => iso(new Date(+start + i * 7 * 86400000)));
+  const mg = {}; sets.forEach((x) => { const w = iso(mondayOf(x.gym_sessions.date)); const i = weeks.indexOf(w); if (i < 0) return; const m = cache.exById[x.exercise_id]?.muscle_group || "full"; (mg[m] = mg[m] || Array(8).fill(0))[i]++; });
+  main().innerHTML = head + `
+    <div class="f" style="max-width:420px"><label>Άσκηση</label><select id="pex">${exIds.map((id) => `<option value="${id}" ${id === sel ? "selected" : ""}>${esc(cache.exById[id]?.name || id)} (${byEx[id].length} σετ)</option>`).join("") || "<option>—</option>"}</select></div>
+    ${sel ? `<div class="card"><div class="lbl2">Εκτιμώμενο 1RM ανά προπόνηση (τύπος Epley)</div>${chart}</div>${prs}` : `<div class="card empty">Δεν υπάρχουν καταγραφές ακόμα.</div>`}
+    <h2>Σετ ανά μυϊκή ομάδα · 8 εβδομάδες</h2>
+    <div class="tblwrap"><table class="t"><thead><tr><th>Ομάδα</th>${weeks.map((w) => `<th class="n">${+w.slice(8)}/${+w.slice(5, 7)}</th>`).join("")}</tr></thead><tbody>${Object.entries(mg).map(([m, arr]) => `<tr><td>${esc(MUSCLES[m] || m)}</td>${arr.map((v) => `<td class="n" style="${v ? `background:rgba(112,72,232,${Math.min(0.08 + v / 40, 0.45)})` : ""}">${v || ""}</td>`).join("")}</tr>`).join("") || `<tr><td colspan="9" class="muted">—</td></tr>`}</tbody></table></div>`;
+  $("#pex") && ($("#pex").onchange = (e) => { cache.progEx = e.target.value; route(); });
+}
+
+async function gymLibrary(head) {
+  const f = cache.libF || "all";
+  const list = cache.ex.filter((e) => f === "all" || e.muscle_group === f);
+  main().innerHTML = head + `<div class="page-head"><div class="chips" style="margin:0">${[["all", "Όλες"], ...Object.entries(MUSCLES)].map(([k, n]) => `<button class="chip ${f === k ? "on" : ""}" data-lf="${k}">${n}</button>`).join("")}</div><button class="btn" id="addEx">+ Δική μου άσκηση</button></div>
+    <div class="list">${list.map((e) => `<div class="row ${e.user_id ? "click" : ""}" ${e.user_id ? `data-ed="${e.id}"` : ""}><div class="main"><div class="t">${esc(e.name)} ${e.user_id ? "<span class='tag'>δική μου</span>" : ""}</div><div class="s">${esc(MUSCLES[e.muscle_group] || "")} · ${esc(EQUIP[e.equipment] || e.equipment || "")} · ${esc(KINDS[e.kind] || "")}${e.for_sport && e.for_sport !== "all" ? " · για " + esc(SPORTS[e.for_sport]?.n || e.for_sport) : ""}</div></div>${e.video_url ? `<a href="${esc(e.video_url)}" target="_blank" rel="noopener" onclick="event.stopPropagation()">▶ βίντεο</a>` : ""}</div>`).join("")}</div>`;
+  $$("[data-lf]").forEach((b) => b.onclick = () => { cache.libF = b.dataset.lf; route(); });
+  $("#addEx").onclick = () => exerciseForm();
+  $$("[data-ed]").forEach((r) => r.onclick = () => exerciseForm(cache.exById[r.dataset.ed]));
+}
+function exerciseForm(e = null) {
+  openSheet(e ? "Επεξεργασία άσκησης" : "Νέα άσκηση", `<form id="ef">
+    <div class="f"><label>Όνομα</label><input name="name" required value="${esc(e?.name || "")}"></div>
+    <div class="frow"><div class="f"><label>Μυϊκή ομάδα</label><select name="muscle_group">${opts(MUSCLES, e?.muscle_group)}</select></div><div class="f"><label>Εξοπλισμός</label><select name="equipment">${opts(EQUIP, e?.equipment)}</select></div></div>
+    <div class="frow"><div class="f"><label>Τύπος</label><select name="kind">${opts(KINDS, e?.kind)}</select></div><div class="f"><label>Για άθλημα</label><select name="for_sport">${opts({ all: "Όλα", swim: "Κολύμβηση", bike: "Ποδήλατο", run: "Τρέξιμο" }, e?.for_sport)}</select></div></div>
+    <div class="f"><label>Link βίντεο</label><input name="video_url" value="${esc(e?.video_url || "")}" placeholder="https://"></div>
+    <div class="btns"><button class="btn pri">Αποθήκευση</button>${e ? `<button type="button" class="btn danger" id="delEx">Διαγραφή</button>` : ""}</div></form>`, (el) => {
+    $("#ef", el).onsubmit = async (ev) => {
+      ev.preventDefault(); const d = formData(ev.target);
+      if (e) guard(await sb.from("gym_exercises").update(d).eq("id", e.id)); else guard(await sb.from("gym_exercises").insert({ ...d, user_id: me.id }));
+      cache.ex = null; closeSheet(); route();
+    };
+    $("#delEx", el) && ($("#delEx", el).onclick = async () => { if (!confirm("Διαγραφή άσκησης; (δεν γίνεται αν έχει καταγραφές)")) return; guard(await sb.from("gym_exercises").delete().eq("id", e.id)); cache.ex = null; closeSheet(); route(); });
+  });
+}
+
+// ============================================================ ΑΓΩΝΕΣ
+async function vRaces(tab = "upcoming", id) {
+  const head = `<div class="page-head"><div><h1>Αγώνες</h1><p class="sub" style="margin:0">Ημερολόγιο σεζόν, αποτελέσματα, debrief</p></div><button class="btn acc" id="newRace">+ Αγώνας</button></div>`
+    + tabs("races", [["upcoming", "Επερχόμενοι"], ["past", "Ολοκληρωμένοι"]], tab === "r" ? "" : tab);
+  const races = guard(await sb.from("races").select("*").eq("user_id", me.id).order("date", { ascending: tab !== "past" }));
+  const costs = {}; guard(await sb.from("expenses").select("race_id,amount").eq("user_id", me.id).not("race_id", "is", null)).forEach((e) => costs[e.race_id] = (costs[e.race_id] || 0) + +e.amount);
+  if (tab === "r") { await raceDetail(head, races.find((r) => r.id === id), costs[id] || 0, false); }
+  else {
+    const list = races.filter((r) => tab === "past" ? (r.date < today() || ["done", "dnf", "dns"].includes(r.status)) : (r.date >= today() && !["done", "dnf", "dns"].includes(r.status)));
+    const yr = new Date().getFullYear();
+    const season = races.filter((r) => r.date.startsWith(String(yr)));
+    main().innerHTML = head + `
+      <div class="grid g4">
+        <div class="card kpi"><div class="lbl">Σεζόν ${yr}</div><div class="val num">${season.length}</div><div class="foot">αγώνες</div></div>
+        <div class="card kpi"><div class="lbl">Ολοκληρώθηκαν</div><div class="val num">${season.filter((r) => r.status === "done").length}</div><div class="foot">${season.filter((r) => r.status === "dnf").length} DNF</div></div>
+        <div class="card kpi"><div class="lbl">Κόστος σεζόν <span class="lock">🔒</span></div><div class="val num">${eur(season.reduce((a, r) => a + (costs[r.id] || 0), 0))}</div><div class="foot">συνδεδεμένα έξοδα</div></div>
+      </div><h2></h2>
+      ${raceList(list, costs, "#/races/r/")}`;
+  }
+  $("#newRace").onclick = () => raceForm();
+}
+function raceList(list, costs, base) {
+  return `<div class="list">${list.map((r) => `<div class="row click" onclick="location.hash='${base}${r.id}'"><div class="sport-ic" style="background:#eef0ec">${r.sport === "triathlon" ? "🔱" : r.sport === "run" || r.sport === "trail" ? "🏃" : r.sport === "swim" ? "🏊" : "🚴"}</div>
+    <div class="main"><div class="t">${esc(r.name)} <span class="tag ${r.priority}">${r.priority}</span></div><div class="s">${fmtDate(r.date)}${r.location ? " · " + esc(r.location) : ""} · ${esc(RACE_SPORTS[r.sport] || r.sport)}${r.distance_type ? " " + esc(r.distance_type) : ""}</div></div>
+    <div class="r">${r.total_s ? `<div class="num"><b>${hms(r.total_s)}</b></div>` : ""}<span class="tag ${r.status === "done" ? "ok" : r.status === "dnf" ? "bad" : r.status === "registered" ? "warn" : ""}">${RACE_STATUS[r.status]}</span>${r.date >= today() && r.status !== "done" ? `<div class="s">σε ${daysBetween(today(), r.date)} ημ.</div>` : ""}${costs && costs[r.id] ? `<div class="s num">${eur(costs[r.id])}</div>` : ""}</div></div>`).join("") || `<div class="empty">Κανένας αγώνας εδώ.</div>`}</div>`;
+}
+async function raceDetail(head, r, cost, readonly) {
+  if (!r) { main().innerHTML = head + `<div class="card empty">Ο αγώνας δεν βρέθηκε.</div>`; return; }
+  const tri = ["triathlon", "duathlon", "aquathlon"].includes(r.sport);
+  const splits = [["swim_s", "🏊 Κολύμβηση"], ["t1_s", "T1"], ["bike_s", "🚴 Ποδήλατο"], ["t2_s", "T2"], ["run_s", "🏃 Τρέξιμο"]].filter(([k]) => r[k]);
+  let exps = [];
+  if (!readonly) exps = guard(await sb.from("expenses").select("*").eq("race_id", r.id).order("date"));
+  main().innerHTML = head + `
+    <div class="card"><div class="page-head" style="margin:0"><div><h3>${esc(r.name)} <span class="tag ${r.priority}">${r.priority}</span> <span class="tag">${RACE_STATUS[r.status]}</span></h3>
+      <div class="muted">${fmtDate(r.date)}${r.location ? " · " + esc(r.location) : ""} · ${esc(RACE_SPORTS[r.sport] || r.sport)} ${esc(r.distance_type || "")}</div></div>
+      ${readonly ? "" : `<div class="btns"><button class="btn sm" id="edR">Επεξεργασία</button><button class="btn sm danger" id="dlR">Διαγραφή</button></div>`}</div>
+      ${r.goal ? `<p><b>Στόχος:</b> ${esc(r.goal)}</p>` : ""}</div>
+    ${r.total_s || splits.length ? `<div class="grid g4" style="margin-top:12px">
+      ${r.total_s ? `<div class="card kpi"><div class="lbl">Τελικός χρόνος</div><div class="val num">${hms(r.total_s)}</div></div>` : ""}
+      ${r.rank_overall ? `<div class="card kpi"><div class="lbl">Γενική κατάταξη</div><div class="val num">${r.rank_overall}${r.participants ? `<small> / ${r.participants}</small>` : ""}</div></div>` : ""}
+      ${r.rank_category ? `<div class="card kpi"><div class="lbl">Κατηγορία</div><div class="val num">${r.rank_category}</div></div>` : ""}</div>` : ""}
+    ${splits.length ? `<h2>Splits</h2><div class="card">${splits.map(([k, n]) => `<div style="display:grid;grid-template-columns:120px 1fr 80px;gap:10px;align-items:center;margin:6px 0"><span>${n}</span><div class="bar"><i style="width:${(r[k] / (r.total_s || splits.reduce((a, [kk]) => a + r[kk], 0))) * 100}%;background:${k === "swim_s" ? "var(--swim)" : k === "bike_s" ? "var(--bike)" : k === "run_s" ? "var(--run)" : "#adb5bd"}"></i></div><span class="num right">${hms(r[k])}</span></div>`).join("")}</div>` : (tri && r.status === "done" ? "" : "")}
+    ${r.debrief_good || r.debrief_bad || r.debrief_next ? `<h2>Debrief</h2><div class="grid g3">
+      <div class="card"><div class="lbl2">✅ Τι πήγε καλά</div><p>${esc(r.debrief_good || "—")}</p></div>
+      <div class="card"><div class="lbl2">⚠️ Τι πήγε στραβά</div><p>${esc(r.debrief_bad || "—")}</p></div>
+      <div class="card"><div class="lbl2">➡️ Την επόμενη φορά</div><p>${esc(r.debrief_next || "—")}</p></div></div>` : ""}
+    ${readonly ? "" : `<h2>Κόστος αγώνα <span class="lock">🔒 δεν το βλέπει ο προπονητής</span></h2>
+      <div class="list">${exps.map((e) => `<div class="row"><div class="main"><div class="t">${EXP_CATS[e.category]?.ic || ""} ${esc(e.subcategory || EXP_CATS[e.category]?.n)}${e.description ? " · " + esc(e.description) : ""}</div><div class="s">${fmtDate(e.date)}${e.vendor ? " · " + esc(e.vendor) : ""}</div></div><div class="r num">${eur(e.amount)}</div></div>`).join("")}
+      <div class="row"><div class="main"><b>Σύνολο</b></div><div class="r num"><b>${eur(cost)}</b></div></div></div>
+      <div class="btns" style="margin-top:10px"><button class="btn" id="addRE">+ Έξοδο για τον αγώνα</button></div>`}`;
+  if (readonly) return;
+  $("#edR").onclick = () => raceForm(r);
+  $("#dlR").onclick = async () => { if (!confirm("Διαγραφή αγώνα; Τα έξοδα μένουν χωρίς σύνδεση.")) return; guard(await sb.from("races").delete().eq("id", r.id)); location.hash = "#/races"; };
+  $("#addRE").onclick = () => expenseForm({ race_id: r.id, category: "travel", date: r.date });
+}
+function raceForm(r = null) {
+  const dists = (s) => (RACE_DIST[s] || []).map((d) => `<option ${d === r?.distance_type ? "selected" : ""}>${d}</option>`).join("");
+  openSheet(r ? "Επεξεργασία αγώνα" : "Νέος αγώνας", `<form id="rf">
+    <div class="f"><label>Όνομα αγώνα</label><input name="name" required value="${esc(r?.name || "")}" placeholder="π.χ. Βουλιαγμένη Olympic"></div>
+    <div class="frow"><div class="f"><label>Ημερομηνία</label><input type="date" name="date" required value="${r?.date || ""}"></div><div class="f"><label>Τοποθεσία</label><input name="location" value="${esc(r?.location || "")}"></div></div>
+    <div class="frow"><div class="f"><label>Άθλημα</label><select name="sport" id="rsport">${opts(RACE_SPORTS, r?.sport || "triathlon")}</select></div><div class="f"><label>Απόσταση</label><input name="distance_type" list="dl" value="${esc(r?.distance_type || "")}"><datalist id="dl">${dists(r?.sport || "triathlon")}</datalist></div></div>
+    <div class="frow"><div class="f"><label>Προτεραιότητα</label><select name="priority">${opts({ A: "A · κύριος στόχος", B: "B · σημαντικός", C: "C · προπονητικός" }, r?.priority || "B")}</select></div><div class="f"><label>Κατάσταση</label><select name="status">${opts(RACE_STATUS, r?.status || "idea")}</select></div></div>
+    <div class="f"><label>Στόχος</label><input name="goal" value="${esc(r?.goal || "")}" placeholder="π.χ. κάτω από 2:30, τερματισμός χωρίς κράμπες"></div>
+    <h3 style="margin:18px 0 8px">Αποτέλεσμα <span class="muted" style="font-weight:500;font-size:13px">ώρες:λεπτά:δευτ.</span></h3>
+    <div class="frow"><div class="f"><label>Συνολικός χρόνος</label><input name="total_s" value="${hms(r?.total_s)}" placeholder="2:28:45"></div><div class="f"><label>Γενική θέση</label><input type="number" name="rank_overall" value="${r?.rank_overall ?? ""}"></div><div class="f"><label>Θέση κατηγορίας</label><input type="number" name="rank_category" value="${r?.rank_category ?? ""}"></div><div class="f"><label>Συμμετοχές</label><input type="number" name="participants" value="${r?.participants ?? ""}"></div></div>
+    <div class="frow" id="splitsRow"><div class="f"><label>🏊 Κολύμβηση</label><input name="swim_s" value="${hms(r?.swim_s)}"></div><div class="f"><label>T1</label><input name="t1_s" value="${hms(r?.t1_s)}"></div><div class="f"><label>🚴 Ποδήλατο</label><input name="bike_s" value="${hms(r?.bike_s)}"></div><div class="f"><label>T2</label><input name="t2_s" value="${hms(r?.t2_s)}"></div><div class="f"><label>🏃 Τρέξιμο</label><input name="run_s" value="${hms(r?.run_s)}"></div></div>
+    <h3 style="margin:18px 0 8px">Debrief</h3>
+    <div class="f"><label>Τι πήγε καλά</label><textarea name="debrief_good">${esc(r?.debrief_good || "")}</textarea></div>
+    <div class="f"><label>Τι πήγε στραβά (μηχανικά, διατροφή, πλοήγηση…)</label><textarea name="debrief_bad">${esc(r?.debrief_bad || "")}</textarea></div>
+    <div class="f"><label>Τι αλλάζω την επόμενη φορά</label><textarea name="debrief_next">${esc(r?.debrief_next || "")}</textarea></div>
+    <button class="btn pri">Αποθήκευση</button></form>`, (el) => {
+    const sp = $("#rsport", el); const upd = () => { $("#dl", el).innerHTML = dists(sp.value); $("#splitsRow", el).style.display = ["triathlon", "duathlon", "aquathlon"].includes(sp.value) ? "" : "none"; };
+    sp.onchange = upd; upd();
+    $("#rf", el).onsubmit = async (e) => {
+      e.preventDefault(); const d = formData(e.target);
+      ["total_s", "swim_s", "t1_s", "bike_s", "t2_s", "run_s"].forEach((k) => d[k] = parseHms(d[k]));
+      if (!d.total_s && d.swim_s && d.bike_s && d.run_s) d.total_s = ["swim_s", "t1_s", "bike_s", "t2_s", "run_s"].reduce((a, k) => a + (d[k] || 0), 0);
+      if (r) guard(await sb.from("races").update(d).eq("id", r.id)); else r = guard(await sb.from("races").insert(d).select().single());
+      closeSheet(); toast("✓ Αποθηκεύτηκε"); location.hash = "#/races/r/" + r.id; route();
+    };
+  });
+}
+
+// ============================================================ ΕΞΟΠΛΙΣΜΟΣ
+async function loadGearWithKm(uid, withKm) {
+  const gear = guard(await sb.from("gear").select("*").eq("user_id", uid).order("retired").order("category").order("name"));
+  if (withKm) {
+    const ids = gear.filter((g) => g.strava_gear_id).map((g) => g.strava_gear_id);
+    if (ids.length) {
+      const acts = await fetchAll(() => sb.from("activities").select("strava_gear_id,distance_m,start_date").eq("user_id", uid).in("strava_gear_id", ids));
+      const sum = {}; acts.forEach((a) => sum[a.strava_gear_id] = (sum[a.strava_gear_id] || 0) + +a.distance_m / 1000);
+      cache.gearActs = acts;
+      gear.forEach((g) => g.km = (+g.start_km || 0) + (sum[g.strava_gear_id] || 0));
+    } else { cache.gearActs = []; gear.forEach((g) => g.km = +g.start_km || 0); }
+  }
+  return gear;
+}
+// km του εξοπλισμού από μια ημερομηνία και μετά (για εξαρτήματα)
+const kmSince = (g, date) => (cache.gearActs || []).filter((a) => a.strava_gear_id === g.strava_gear_id && a.start_date >= date).reduce((x, a) => x + +a.distance_m / 1000, 0);
+function compStatus(c, g) {
+  const out = { pct: 0, txt: "" };
+  if (c.alert_km && g) { const used = g.strava_gear_id ? kmSince(g, c.installed_date) + 0 : Math.max(0, (g.km || 0) - (c.installed_at_km || 0)); out.pct = used / c.alert_km; out.txt = `${Math.round(used).toLocaleString("el-GR")} / ${(+c.alert_km).toLocaleString("el-GR")} km`; }
+  if (c.alert_days) { const p = daysBetween(c.installed_date, today()) / c.alert_days; if (p > out.pct) { out.pct = p; out.txt = `${daysBetween(c.installed_date, today())} / ${c.alert_days} ημέρες`; } }
+  return out;
+}
+function componentAlerts(comps, gear) {
+  const gById = Object.fromEntries(gear.map((g) => [g.id, g]));
+  return comps.map((c) => ({ c, g: gById[c.gear_id], s: compStatus(c, gById[c.gear_id]) })).filter((x) => x.s.pct >= 0.9 && !x.g?.retired)
+    .map((x) => ({ title: `${x.c.name} · ${x.g?.name || ""}`, sub: x.s.txt, lvl: x.s.pct >= 1 ? "bad" : "warn" }));
+}
+function gearAlerts(gear) {
+  return gear.filter((g) => g.alert_km && !g.retired && g.km >= g.alert_km * 0.9).map((g) => ({ title: g.name, sub: `${Math.round(g.km).toLocaleString("el-GR")} / ${(+g.alert_km).toLocaleString("el-GR")} km`, lvl: g.km >= g.alert_km ? "bad" : "warn" }));
+}
+
+async function vGear(tab, id) {
+  const [gear, comps, exps] = await Promise.all([
+    loadGearWithKm(me.id, true),
+    sb.from("gear_components").select("*").eq("user_id", me.id).order("installed_date", { ascending: false }).then(guard),
+    sb.from("expenses").select("gear_id,amount").eq("user_id", me.id).not("gear_id", "is", null).then(guard),
+  ]);
+  const cost = {}; exps.forEach((e) => cost[e.gear_id] = (cost[e.gear_id] || 0) + +e.amount);
+  const head = `<div class="page-head"><div><h1>Εξοπλισμός</h1><p class="sub" style="margin:0">Χιλιόμετρα από Strava, φθορά, service <span class="lock">🔒</span></p></div><button class="btn acc" id="addG">+ Εξοπλισμός</button></div>`;
+  if (tab === "g") { await gearDetail(head, gear.find((g) => g.id === id), comps.filter((c) => c.gear_id === id), cost[id] || 0); $("#addG").onclick = () => gearForm(); return; }
+  const showRet = cache.showRetired;
+  const groups = {}; gear.filter((g) => showRet || !g.retired).forEach((g) => (groups[g.category] = groups[g.category] || []).push(g));
+  const alerts = componentAlerts(comps.filter((c) => !c.done), gear).concat(gearAlerts(gear));
+  main().innerHTML = head + `
+    ${alerts.length ? `<div class="list" style="margin-bottom:14px">${alerts.map((a) => `<div class="row"><div class="main"><div class="t">🔧 ${esc(a.title)}</div><div class="s">${esc(a.sub)}</div></div><span class="tag ${a.lvl}">${a.lvl === "bad" ? "Αλλαγή" : "Σύντομα"}</span></div>`).join("")}</div>` : ""}
+    <label class="check"><input type="checkbox" id="showRet" ${showRet ? "checked" : ""}> Εμφάνιση και αποσυρμένων</label>
+    ${Object.keys(GEAR_CATS).filter((k) => groups[k]).map((k) => `<h2>${GEAR_CATS[k]}</h2><div class="grid g3">${groups[k].map((g) => {
+      const pct = g.alert_km ? Math.min(g.km / g.alert_km, 1) : null;
+      return `<div class="card click" onclick="location.hash='#/gear/g/${g.id}'" style="${g.retired ? "opacity:.55" : ""}"><div class="page-head" style="margin:0 0 6px"><b>${esc(g.name)}</b>${g.strava_gear_id ? `<span class="tag" title="Συνδεδεμένο με Strava">Strava</span>` : ""}</div>
+        <div class="muted" style="font-size:13px">${esc([g.brand, g.model].filter(Boolean).join(" ")) || "&nbsp;"}</div>
+        ${["bike", "run"].includes(k) || g.strava_gear_id ? `<div class="num" style="font-size:22px;font-weight:700;margin-top:6px">${Math.round(g.km).toLocaleString("el-GR")} <small class="muted" style="font-size:13px">km</small></div>` : ""}
+        ${pct != null ? `<div class="bar" style="margin-top:6px"><i style="width:${pct * 100}%;background:${pct >= 1 ? "var(--bad)" : pct >= .9 ? "var(--warn)" : "var(--ok)"}"></i></div><div class="muted" style="font-size:12px;margin-top:3px">όριο ${(+g.alert_km).toLocaleString("el-GR")} km</div>` : ""}
+        ${cost[g.id] ? `<div style="font-size:13px;margin-top:6px">Κόστος: <b class="num">${eur(cost[g.id])}</b>${g.km > 0 ? ` · <span class="num">${(cost[g.id] / g.km).toLocaleString("el-GR", { maximumFractionDigits: 2 })} €/km</span>` : ""}</div>` : ""}</div>`;
+    }).join("")}</div>`).join("") || `<div class="card empty">Δεν υπάρχει εξοπλισμός. Ο συγχρονισμός με Strava φέρνει αυτόματα ποδήλατα και παπούτσια.</div>`}`;
+  $("#showRet").onchange = (e) => { cache.showRetired = e.target.checked; route(); };
+  $("#addG").onclick = () => gearForm();
+}
+async function gearDetail(head, g, comps, cost) {
+  if (!g) { main().innerHTML = head + `<div class="card empty">Δεν βρέθηκε.</div>`; return; }
+  const exps = guard(await sb.from("expenses").select("*").eq("gear_id", g.id).order("date", { ascending: false }));
+  const active = comps.filter((c) => !c.done), hist = comps.filter((c) => c.done);
+  main().innerHTML = head + `
+    <div class="card"><div class="page-head" style="margin:0"><div><h3>${esc(g.name)} ${g.retired ? "<span class='tag'>αποσυρμένο</span>" : ""}</h3><div class="muted">${GEAR_CATS[g.category]} · ${esc([g.brand, g.model].filter(Boolean).join(" "))}${g.purchase_date ? " · αγορά " + fmtDate(g.purchase_date) : ""}</div></div>
+      <div class="btns"><button class="btn sm" id="edG">Επεξεργασία</button></div></div>
+      <div class="grid g3" style="margin-top:10px"><div class="kpi"><div class="lbl">Χιλιόμετρα</div><div class="val num">${Math.round(g.km).toLocaleString("el-GR")}</div></div>
+      <div class="kpi"><div class="lbl">Κόστος <span class="lock">🔒</span></div><div class="val num">${eur(cost)}</div></div>
+      <div class="kpi"><div class="lbl">€/km</div><div class="val num">${g.km > 0 && cost ? (cost / g.km).toLocaleString("el-GR", { maximumFractionDigits: 2 }) : "–"}</div></div></div>
+      ${g.notes ? `<p>${esc(g.notes)}</p>` : ""}</div>
+    <div class="page-head" style="margin-top:22px"><h2 style="margin:0">Εξαρτήματα & service</h2><button class="btn sm" id="addC">+ Εξάρτημα / service</button></div>
+    <div class="list">${active.map((c) => { const s = compStatus(c, g); return `<div class="row"><div class="main"><div class="t">${esc(c.name)}</div><div class="s">από ${fmtDate(c.installed_date)}${s.txt ? " · " + s.txt : ""}</div>${s.pct ? `<div class="bar" style="margin-top:5px"><i style="width:${Math.min(s.pct, 1) * 100}%;background:${s.pct >= 1 ? "var(--bad)" : s.pct >= .9 ? "var(--warn)" : "var(--ok)"}"></i></div>` : ""}</div><div class="btns"><button class="btn sm" data-rep="${c.id}">Αλλαγή ✓</button><button class="icon" data-edc="${c.id}">✎</button></div></div>`; }).join("") || `<div class="empty">Καταχώρισε αλυσίδα, ελαστικά, τακάκια, service αναρτήσεων κ.ά. για να παίρνεις υπενθυμίσεις.</div>`}</div>
+    ${hist.length ? `<h2>Ιστορικό αλλαγών</h2><div class="list">${hist.map((c) => `<div class="row"><div class="main"><div class="t">${esc(c.name)}</div><div class="s">τοποθέτηση ${fmtDate(c.installed_date)}${c.notes ? " · " + esc(c.notes) : ""}</div></div><button class="icon" data-edc="${c.id}">✎</button></div>`).join("")}</div>` : ""}
+    <div class="page-head" style="margin-top:22px"><h2 style="margin:0">Έξοδα <span class="lock">🔒</span></h2><button class="btn sm" id="addGE">+ Έξοδο</button></div>
+    <div class="list">${exps.map((e) => `<div class="row"><div class="main"><div class="t">${esc(e.subcategory || EXP_CATS[e.category]?.n)}${e.description ? " · " + esc(e.description) : ""}</div><div class="s">${fmtDate(e.date)}</div></div><div class="r num">${eur(e.amount)}</div></div>`).join("") || `<div class="empty">Κανένα έξοδο</div>`}</div>`;
+  $("#edG").onclick = () => gearForm(g);
+  $("#addC").onclick = () => compForm(g);
+  $("#addGE").onclick = () => expenseForm({ gear_id: g.id, category: "maintenance" });
+  $$("[data-edc]").forEach((b) => b.onclick = () => compForm(g, comps.find((c) => c.id === b.dataset.edc)));
+  $$("[data-rep]").forEach((b) => b.onclick = async () => {
+    const c = comps.find((x) => x.id === b.dataset.rep);
+    if (!confirm(`Αντικατάσταση «${c.name}» σήμερα; Θα ξεκινήσει νέα μέτρηση.`)) return;
+    guard(await sb.from("gear_components").update({ done: true }).eq("id", c.id));
+    guard(await sb.from("gear_components").insert({ gear_id: g.id, name: c.name, installed_date: today(), installed_at_km: Math.round(g.km), alert_km: c.alert_km, alert_days: c.alert_days }));
+    if (confirm("Θέλεις να καταχωρίσεις και το κόστος της αλλαγής;")) expenseForm({ gear_id: g.id, category: "maintenance", description: c.name }); else route();
+  });
+}
+function gearForm(g = null) {
+  openSheet(g ? "Επεξεργασία εξοπλισμού" : "Νέος εξοπλισμός", `<form id="gf">
+    <div class="frow"><div class="f"><label>Κατηγορία</label><select name="category">${opts(GEAR_CATS, g?.category || "bike")}</select></div><div class="f"><label>Όνομα</label><input name="name" required value="${esc(g?.name || "")}" placeholder="π.χ. Epic 8, Wetsuit, Pegasus 41"></div></div>
+    <div class="frow"><div class="f"><label>Μάρκα</label><input name="brand" value="${esc(g?.brand || "")}"></div><div class="f"><label>Μοντέλο</label><input name="model" value="${esc(g?.model || "")}"></div><div class="f"><label>Ημ. αγοράς</label><input type="date" name="purchase_date" value="${g?.purchase_date || ""}"></div></div>
+    <div class="frow"><div class="f"><label>Αρχικά km</label><input type="number" name="start_km" value="${g?.start_km ?? 0}"></div><div class="f"><label>Όριο αντικατάστασης (km)</label><input type="number" name="alert_km" value="${g?.alert_km ?? ""}" placeholder="π.χ. 700 για παπούτσια"></div></div>
+    <div class="f"><label>Strava gear id <span class="muted">(συμπληρώνεται αυτόματα)</span></label><input name="strava_gear_id" value="${esc(g?.strava_gear_id || "")}"></div>
+    <div class="f"><label>Σημειώσεις</label><textarea name="notes" placeholder="πιέσεις ελαστικών, ρυθμίσεις αναρτήσεων, μέγεθος">${esc(g?.notes || "")}</textarea></div>
+    <label class="check"><input type="checkbox" name="retired" ${g?.retired ? "checked" : ""}> Αποσυρμένο</label>
+    <div class="btns"><button class="btn pri">Αποθήκευση</button>${g ? `<button type="button" class="btn danger" id="delG">Διαγραφή</button>` : ""}</div></form>`, (el) => {
+    $("#gf", el).onsubmit = async (e) => { e.preventDefault(); const d = formData(e.target); if (g) guard(await sb.from("gear").update(d).eq("id", g.id)); else g = guard(await sb.from("gear").insert(d).select().single()); closeSheet(); location.hash = "#/gear/g/" + g.id; route(); };
+    $("#delG", el) && ($("#delG", el).onclick = async () => { if (!confirm("Διαγραφή; Καλύτερα «Αποσυρμένο» για να κρατήσεις το ιστορικό.")) return; guard(await sb.from("gear").delete().eq("id", g.id)); closeSheet(); location.hash = "#/gear"; });
+  });
+}
+function compForm(g, c = null) {
+  const presets = g.category === "bike" ? ["Αλυσίδα", "Κασέτα", "Ελαστικό εμπρός", "Ελαστικό πίσω", "Τακάκια", "Service πιρουνιού", "Service αμορτισέρ", "Υγρό tubeless", "Μπαταρία Di2", "Ταινία τιμονιού"] : g.category === "run" ? ["Πάτοι"] : g.category === "swim" ? ["Γυαλιά", "Σκουφάκι"] : [];
+  openSheet(c ? "Εξάρτημα" : "Νέο εξάρτημα / service", `<form id="cf">
+    <div class="f"><label>Εξάρτημα</label><input name="name" required list="pre" value="${esc(c?.name || "")}"><datalist id="pre">${presets.map((p) => `<option>${p}</option>`).join("")}</datalist></div>
+    <div class="frow"><div class="f"><label>Τοποθέτηση</label><input type="date" name="installed_date" value="${c?.installed_date || today()}"></div><div class="f"><label>Αλλαγή κάθε (km)</label><input type="number" name="alert_km" value="${c?.alert_km ?? ""}"></div><div class="f"><label>ή κάθε (ημέρες)</label><input type="number" name="alert_days" value="${c?.alert_days ?? ""}"></div></div>
+    <div class="f"><label>Σημειώσεις</label><input name="notes" value="${esc(c?.notes || "")}"></div>
+    <div class="btns"><button class="btn pri">Αποθήκευση</button>${c ? `<button type="button" class="btn danger" id="delC">Διαγραφή</button>` : ""}</div></form>`, (el) => {
+    $("#cf", el).onsubmit = async (e) => { e.preventDefault(); const d = formData(e.target); if (c) guard(await sb.from("gear_components").update(d).eq("id", c.id)); else guard(await sb.from("gear_components").insert({ ...d, gear_id: g.id, installed_at_km: Math.round(g.km || 0) })); closeSheet(); route(); };
+    $("#delC", el) && ($("#delC", el).onclick = async () => { guard(await sb.from("gear_components").delete().eq("id", c.id)); closeSheet(); route(); });
+  });
+}
+
+// ============================================================ ΕΞΟΔΑ
+async function vExp(tab = "list") {
+  const head = `<div class="page-head"><div><h1>Έξοδα</h1><p class="sub" style="margin:0">🔒 Ιδιωτικά: δεν τα βλέπει κανείς άλλος, ούτε ο προπονητής</p></div><button class="btn acc" id="addE">+ Έξοδο</button></div>`
+    + tabs("exp", [["list", "Καταχωρίσεις"], ["reports", "Αναφορές"]], tab);
+  const year = cache.expYear || new Date().getFullYear();
+  const [all, races, gear] = await Promise.all([
+    fetchAll(() => sb.from("expenses").select("*").eq("user_id", me.id).order("date", { ascending: false })),
+    sb.from("races").select("id,name,date").eq("user_id", me.id).then(guard),
+    sb.from("gear").select("id,name,category").eq("user_id", me.id).then(guard),
+  ]);
+  cache.races = races; cache.gear = gear;
+  const rById = Object.fromEntries(races.map((r) => [r.id, r])), gById = Object.fromEntries(gear.map((g) => [g.id, g]));
+  const years = [...new Set([new Date().getFullYear(), ...all.map((e) => +e.date.slice(0, 4))])].sort((a, b) => b - a);
+  const ex = all.filter((e) => e.date.startsWith(String(year)));
+  const yrSel = `<div class="chips">${years.map((y) => `<button class="chip ${y === year ? "on" : ""}" data-y="${y}">${y}</button>`).join("")}</div>`;
+  const total = ex.reduce((a, e) => a + +e.amount, 0);
+  const byCat = {}; ex.forEach((e) => byCat[e.category] = (byCat[e.category] || 0) + +e.amount);
+
+  if (tab === "reports") {
+    const byMonth = Array(12).fill(0); ex.forEach((e) => byMonth[+e.date.slice(5, 7) - 1] += +e.amount);
+    const maxM = Math.max(1, ...byMonth), maxC = Math.max(1, ...Object.values(byCat));
+    const byRace = {}; ex.filter((e) => e.race_id).forEach((e) => { const r = byRace[e.race_id] = byRace[e.race_id] || { t: 0, c: {} }; r.t += +e.amount; r.c[e.category] = (r.c[e.category] || 0) + +e.amount; });
+    const byGear = {}; all.filter((e) => e.gear_id).forEach((e) => byGear[e.gear_id] = (byGear[e.gear_id] || 0) + +e.amount);
+    const gk = await loadGearWithKm(me.id, true); const gKm = Object.fromEntries(gk.map((g) => [g.id, g.km]));
+    main().innerHTML = head + yrSel + `
+      <div class="grid g4"><div class="card kpi"><div class="lbl">Σύνολο ${year}</div><div class="val num">${eur(total)}</div></div><div class="card kpi"><div class="lbl">Μέσος όρος / μήνα</div><div class="val num">${eur(total / (year === new Date().getFullYear() ? new Date().getMonth() + 1 : 12))}</div></div><div class="card kpi"><div class="lbl">Αγώνες με έξοδα</div><div class="val num">${Object.keys(byRace).length}</div></div></div>
+      <h2>Ανά κατηγορία</h2><div class="card">${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div style="display:grid;grid-template-columns:150px 1fr 100px;gap:10px;align-items:center;margin:7px 0"><span>${EXP_CATS[k]?.ic || ""} ${EXP_CATS[k]?.n || k}</span><div class="bar" style="height:10px"><i style="width:${v / maxC * 100}%;background:var(--acc)"></i></div><span class="num right">${eur(v)}</span></div>`).join("") || `<div class="empty">—</div>`}</div>
+      <h2>Ανά μήνα</h2><div class="card"><svg class="chart" viewBox="0 0 600 170" width="100%">${byMonth.map((v, i) => `<rect x="${i * 50 + 8}" y="${145 - v / maxM * 130}" width="34" height="${Math.max(v / maxM * 130, 0.5)}" rx="3" fill="#d9480f"><title>${eur(v)}</title></rect><text x="${i * 50 + 25}" y="163" text-anchor="middle">${new Date(2000, i, 1).toLocaleDateString("el-GR", { month: "short" })}</text>`).join("")}</svg></div>
+      <h2>Κόστος ανά αγώνα</h2><div class="tblwrap"><table class="t"><thead><tr><th>Αγώνας</th><th class="n">Συμμετοχή</th><th class="n">Μετακίνηση</th><th class="n">Διαμονή</th><th class="n">Λοιπά</th><th class="n">Σύνολο</th></tr></thead><tbody>
+      ${Object.entries(byRace).sort((a, b) => (rById[a[0]]?.date || "").localeCompare(rById[b[0]]?.date || "")).map(([id, r]) => `<tr><td><a href="#/races/r/${id}">${esc(rById[id]?.name || "?")}</a></td><td class="n">${eur(r.c.entries || 0)}</td><td class="n">${eur(r.c.travel || 0)}</td><td class="n">${eur(r.c.lodging || 0)}</td><td class="n">${eur(r.t - (r.c.entries || 0) - (r.c.travel || 0) - (r.c.lodging || 0))}</td><td class="n"><b>${eur(r.t)}</b></td></tr>`).join("") || `<tr><td colspan="6" class="muted">Σύνδεσε έξοδα με αγώνες για να δεις το πραγματικό κόστος κάθε αγώνα.</td></tr>`}</tbody></table></div>
+      <h2>Κόστος εξοπλισμού (όλα τα χρόνια)</h2><div class="tblwrap"><table class="t"><thead><tr><th>Εξοπλισμός</th><th class="n">Κόστος</th><th class="n">km</th><th class="n">€/km</th></tr></thead><tbody>
+      ${Object.entries(byGear).sort((a, b) => b[1] - a[1]).map(([id, v]) => `<tr><td><a href="#/gear/g/${id}">${esc(gById[id]?.name || "?")}</a></td><td class="n">${eur(v)}</td><td class="n">${Math.round(gKm[id] || 0).toLocaleString("el-GR")}</td><td class="n">${gKm[id] > 0 ? (v / gKm[id]).toLocaleString("el-GR", { maximumFractionDigits: 2 }) : "–"}</td></tr>`).join("") || `<tr><td colspan="4" class="muted">—</td></tr>`}</tbody></table></div>`;
+  } else {
+    const cf = cache.expCat || "all";
+    const shown = ex.filter((e) => cf === "all" || e.category === cf);
+    main().innerHTML = head + yrSel + `
+      <div class="chips">${[["all", "Όλες"], ...Object.entries(EXP_CATS).map(([k, v]) => [k, v.ic + " " + v.n])].map(([k, n]) => `<button class="chip ${cf === k ? "on" : ""}" data-c="${k}">${n}${k !== "all" && byCat[k] ? " · " + eur(byCat[k]) : ""}</button>`).join("")}</div>
+      <div class="card kpi" style="margin-bottom:12px"><div class="lbl">${cf === "all" ? "Σύνολο " + year : EXP_CATS[cf].n + " " + year}</div><div class="val num">${eur(shown.reduce((a, e) => a + +e.amount, 0))}</div></div>
+      <div class="list">${shown.map((e) => `<div class="row click" data-e="${e.id}"><div class="sport-ic" style="background:#fff0e8">${EXP_CATS[e.category]?.ic || "📦"}</div><div class="main"><div class="t">${esc(e.subcategory || EXP_CATS[e.category]?.n || e.category)}${e.description ? " · " + esc(e.description) : ""}</div><div class="s">${fmtDate(e.date)}${e.vendor ? " · " + esc(e.vendor) : ""}${e.race_id ? " · 🏁 " + esc(rById[e.race_id]?.name || "") : ""}${e.gear_id ? " · 🧰 " + esc(gById[e.gear_id]?.name || "") : ""}</div></div><div class="r num"><b>${eur(e.amount)}</b></div></div>`).join("") || `<div class="empty">Καμία καταχώριση</div>`}</div>`;
+    $$("[data-c]").forEach((b) => b.onclick = () => { cache.expCat = b.dataset.c; route(); });
+    $$("[data-e]").forEach((r) => r.onclick = () => expenseForm(all.find((e) => e.id === r.dataset.e)));
+  }
+  $$("[data-y]").forEach((b) => b.onclick = () => { cache.expYear = +b.dataset.y; route(); });
+  $("#addE").onclick = () => expenseForm();
+}
+async function expenseForm(e = {}) {
+  if (!cache.races) cache.races = guard(await sb.from("races").select("id,name,date").eq("user_id", me.id));
+  if (!cache.gear) cache.gear = guard(await sb.from("gear").select("id,name,category").eq("user_id", me.id));
+  const cat = e.category || "travel";
+  const racesSorted = cache.races.slice().sort((a, b) => b.date.localeCompare(a.date));
+  openSheet(e.id ? "Επεξεργασία εξόδου" : "Νέο έξοδο", `<form id="xf">
+    <div class="frow"><div class="f"><label>Ποσό (€)</label><input name="amount" required inputmode="decimal" value="${e.amount ?? ""}" style="font-size:20px;font-weight:700" autofocus></div><div class="f"><label>Ημερομηνία</label><input type="date" name="date" value="${e.date || today()}"></div></div>
+    <div class="f"><label>Κατηγορία</label><div class="chips" id="catChips">${Object.entries(EXP_CATS).map(([k, v]) => `<button type="button" class="chip ${k === cat ? "on" : ""}" data-k="${k}">${v.ic} ${v.n}</button>`).join("")}</div><input type="hidden" name="category" value="${cat}"></div>
+    <div class="f"><label>Υποκατηγορία</label><div class="chips" id="subChips"></div><input type="hidden" name="subcategory" value="${esc(e.subcategory || "")}"></div>
+    <div class="frow"><div class="f"><label>Περιγραφή</label><input name="description" value="${esc(e.description || "")}" placeholder="π.χ. Πειραιάς–Σαντορίνη μετ' επιστροφής"></div><div class="f"><label>Κατάστημα / πάροχος</label><input name="vendor" value="${esc(e.vendor || "")}"></div></div>
+    <div class="frow"><div class="f"><label>🏁 Αγώνας</label><select name="race_id"><option value="">—</option>${racesSorted.map((r) => `<option value="${r.id}" ${r.id === e.race_id ? "selected" : ""}>${esc(r.name)} (${fmtDate(r.date)})</option>`).join("")}</select></div>
+    <div class="f"><label>🧰 Εξοπλισμός</label><select name="gear_id"><option value="">—</option>${cache.gear.map((g) => `<option value="${g.id}" ${g.id === e.gear_id ? "selected" : ""}>${esc(g.name)}</option>`).join("")}</select></div></div>
+    <div class="btns"><button class="btn pri">Αποθήκευση</button>${e.id ? `<button type="button" class="btn danger" id="delX">Διαγραφή</button>` : ""}</div></form>`, (el) => {
+    const subs = () => { const k = $("[name=category]", el).value, cur = $("[name=subcategory]", el).value; $("#subChips", el).innerHTML = EXP_CATS[k].subs.map((s) => `<button type="button" class="chip ${s === cur ? "on" : ""}" data-s="${esc(s)}">${esc(s)}</button>`).join("") || `<span class="muted">—</span>`; $$("[data-s]", el).forEach((b) => b.onclick = () => { $("[name=subcategory]", el).value = b.classList.contains("on") ? "" : b.dataset.s; subs(); }); };
+    $$("#catChips .chip", el).forEach((b) => b.onclick = () => { $$("#catChips .chip", el).forEach((x) => x.classList.remove("on")); b.classList.add("on"); $("[name=category]", el).value = b.dataset.k; $("[name=subcategory]", el).value = ""; subs(); });
+    subs();
+    $("#xf", el).onsubmit = async (ev) => {
+      ev.preventDefault(); const d = formData(ev.target); d.amount = Number(String(d.amount).replace(",", "."));
+      if (!(d.amount >= 0)) return toast("Μη έγκυρο ποσό");
+      if (e.id) guard(await sb.from("expenses").update(d).eq("id", e.id)); else guard(await sb.from("expenses").insert(d));
+      closeSheet(); toast("✓ " + eur(d.amount)); route();
+    };
+    $("#delX", el) && ($("#delX", el).onclick = async () => { if (!confirm("Διαγραφή εξόδου;")) return; guard(await sb.from("expenses").delete().eq("id", e.id)); closeSheet(); route(); });
+  });
+}
+
+// ============================================================ ΡΥΘΜΙΣΕΙΣ
+async function vSettings() {
+  let st = { connected: false };
+  try { st = await stravaCall("status"); } catch (e) { st.err = e.message; }
+  await loadLinks();
+  const links = guard(await sb.from("coach_links").select("*").eq("athlete_id", me.id).neq("status", "revoked").order("created_at"));
+  const coachNames = Object.fromEntries(cache.myCoaches.map((c) => [c.link_id, c.full_name]));
+  const scopes = [["share_races", "🏁 Αγώνες"], ["share_gym", "🏋️ Γυμναστήριο"], ["share_metrics", "📏 Μετρήσεις"], ["share_gear", "🧰 Εξοπλισμός (χωρίς τιμές)"]];
+  main().innerHTML = `<h1>Ρυθμίσεις</h1><p class="sub">Λογαριασμός, Strava, προπονητές</p>
+    <div class="grid g2">
+    <div class="card"><h3>👤 Προφίλ</h3><form id="pf" style="margin-top:10px"><div class="f"><label>Ονοματεπώνυμο (το βλέπει ο προπονητής)</label><input name="full_name" value="${esc(profile?.full_name || "")}"></div><div class="muted" style="font-size:13px;margin-bottom:10px">${esc(me.email)}</div><button class="btn sm pri">Αποθήκευση</button></form></div>
+    <div class="card"><h3>🟧 Strava</h3>
+      ${st.err ? `<p class="note">Δεν απαντά το Edge Function «strava»: ${esc(st.err)}. Δες το README.</p>` : ""}
+      ${st.connected ? `<p>Συνδεδεμένο ✓${st.last_sync ? ` · τελευταίος συγχρονισμός ${new Date(st.last_sync).toLocaleString("el-GR")}` : ""}</p><div class="btns"><button class="btn pri" id="sNow">↻ Συγχρονισμός</button><button class="btn" id="sFull">Όλο το ιστορικό</button><button class="btn danger" id="sOff">Αποσύνδεση</button></div><p class="muted" style="font-size:12.5px">Η αποσύνδεση σβήνει όλες τις δραστηριότητες Strava από την εφαρμογή, όπως απαιτούν οι όροι του Strava.</p>`
+      : `<p class="muted">Οι δραστηριότητες από Strava φαίνονται <b>μόνο σε σένα</b>. Ο προπονητής σου τις βλέπει στο Training Tilt.</p><button class="btn acc" id="sOn">Σύνδεση με Strava</button>`}
+    </div></div>
+
+    <h2>👥 Οι προπονητές μου</h2>
+    <p class="muted" style="margin-top:-4px">Δημιούργησε κωδικό πρόσκλησης και δώσ' τον στον προπονητή σου. Θα βλέπει <b>μόνο για ανάγνωση</b> ό,τι επιλέξεις. <b>Τα έξοδα και οι δραστηριότητες Strava δεν μοιράζονται ποτέ.</b></p>
+    <div class="list">${links.map((l) => `<div class="row" style="flex-wrap:wrap"><div class="main" style="min-width:220px"><div class="t">${l.status === "active" ? esc(coachNames[l.id] || "Προπονητής") : `Κωδικός: <span class="mono" style="font-size:17px;letter-spacing:.08em">${l.invite_code}</span>`} ${l.label ? `<span class="muted">· ${esc(l.label)}</span>` : ""}</div><div class="s">${l.status === "active" ? "Ενεργός από " + fmtDate(l.accepted_at) : "Αναμένει αποδοχή"}</div></div>
+      <div style="display:flex;gap:12px;flex-wrap:wrap">${scopes.map(([k, n]) => `<label class="check" style="font-size:13px"><input type="checkbox" data-l="${l.id}" data-k="${k}" ${l[k] ? "checked" : ""}>${n}</label>`).join("")}</div>
+      <button class="btn sm danger" data-rv="${l.id}">${l.status === "active" ? "Ανάκληση" : "Ακύρωση"}</button></div>`).join("") || `<div class="empty">Δεν έχεις συνδέσει προπονητή.</div>`}</div>
+    <form id="inv" class="btns" style="margin-top:10px"><input name="label" placeholder="Σημείωση (π.χ. όνομα προπονητή)" style="max-width:280px"><button class="btn">+ Νέος κωδικός πρόσκλησης</button></form>
+
+    <h2>🧑‍🏫 Είμαι προπονητής</h2>
+    <form id="acc" class="btns"><input name="code" placeholder="Κωδικός από αθλητή" style="max-width:220px;text-transform:uppercase" class="mono" required><button class="btn pri">Σύνδεση με αθλητή</button></form>
+    ${coachOf.length ? `<div class="list" style="margin-top:10px">${coachOf.map((a) => `<div class="row click" onclick="location.hash='#/coach/${a.other_id}'"><div class="main"><div class="t">${esc(a.full_name || "Αθλητής")}</div><div class="s">${[a.share_races && "αγώνες", a.share_gym && "γυμναστήριο", a.share_metrics && "μετρήσεις", a.share_gear && "εξοπλισμός"].filter(Boolean).join(" · ")}</div></div><button class="btn sm" data-leave="${a.link_id}" onclick="event.stopPropagation()">Αποχώρηση</button></div>`).join("")}</div>` : ""}
+
+    <h2>💾 Δεδομένα</h2>
+    <div class="btns"><button class="btn" id="exp">Εξαγωγή όλων (JSON)</button><button class="btn" id="expCsv">Έξοδα σε CSV</button></div>`;
+
+  $("#pf").onsubmit = async (e) => { e.preventDefault(); const d = formData(e.target); guard(await sb.from("profiles").update(d).eq("id", me.id)); profile = { ...profile, ...d }; toast("✓ Αποθηκεύτηκε"); renderNav("settings"); };
+  $("#sOn") && ($("#sOn").onclick = stravaConnect);
+  $("#sNow") && ($("#sNow").onclick = () => stravaSync(false));
+  $("#sFull") && ($("#sFull").onclick = () => stravaSync(true));
+  $("#sOff") && ($("#sOff").onclick = async () => { if (!confirm("Αποσύνδεση Strava; Θα διαγραφούν οι δραστηριότητες Strava από την εφαρμογή.")) return; try { await stravaCall("disconnect"); toast("Αποσυνδέθηκε"); route(); } catch (e) { toast(e.message); } });
+  $$("[data-l]").forEach((c) => c.onchange = async () => { guard(await sb.from("coach_links").update({ [c.dataset.k]: c.checked }).eq("id", c.dataset.l)); toast("✓ Ενημερώθηκε"); });
+  $$("[data-rv]").forEach((b) => b.onclick = async () => { if (!confirm("Ο προπονητής θα χάσει την πρόσβαση. Συνέχεια;")) return; guard(await sb.from("coach_links").update({ status: "revoked" }).eq("id", b.dataset.rv)); route(); });
+  $("#inv").onsubmit = async (e) => { e.preventDefault(); const d = formData(e.target); const l = guard(await sb.from("coach_links").insert({ label: d.label }).select().single()); toast("Κωδικός: " + l.invite_code, 6000); route(); };
+  $("#acc").onsubmit = async (e) => { e.preventDefault(); const { error } = await sb.rpc("accept_invite", { p_code: formData(e.target).code }); if (error) return toast(error.message, 4500); toast("✓ Συνδέθηκες με τον αθλητή"); await loadLinks(); route(); };
+  $$("[data-leave]").forEach((b) => b.onclick = async () => { if (!confirm("Αποχώρηση από αυτόν τον αθλητή;")) return; guard(await sb.from("coach_links").update({ status: "revoked" }).eq("id", b.dataset.leave)); await loadLinks(); route(); });
+  $("#exp").onclick = exportAll;
+  $("#expCsv").onclick = exportCsv;
+}
+async function exportAll() {
+  const t = ["profiles", "races", "metrics", "gear", "gear_components", "gym_sessions", "gym_sets", "expenses", "activities"];
+  const out = { exported_at: new Date().toISOString() };
+  for (const name of t) out[name] = await fetchAll(() => sb.from(name).select("*").eq(name === "profiles" ? "id" : "user_id", me.id));
+  out.my_exercises = guard(await sb.from("gym_exercises").select("*").eq("user_id", me.id));
+  download(`pitbox-${today()}.json`, JSON.stringify(out, null, 2), "application/json");
+}
+async function exportCsv() {
+  const rows = await fetchAll(() => sb.from("expenses").select("*").eq("user_id", me.id).order("date"));
+  const cols = ["date", "category", "subcategory", "amount", "description", "vendor"];
+  const csv = "﻿" + [cols.join(";")].concat(rows.map((r) => cols.map((c) => `"${String(r[c] ?? "").replace(/"/g, '""').replace(".", c === "amount" ? "," : ".")}"`).join(";"))).join("\n");
+  download(`exoda-${today()}.csv`, csv, "text/csv");
+}
+function download(name, text, type) { const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([text], { type })); a.download = name; a.click(); }
+
+// ============================================================ ΠΡΟΒΟΛΗ ΠΡΟΠΟΝΗΤΗ (read-only)
+async function vCoach(athleteId, tab) {
+  const a = coachOf.find((x) => x.other_id === athleteId);
+  if (!a) { main().innerHTML = `<div class="card empty">Δεν έχεις πρόσβαση σε αυτόν τον αθλητή.</div>`; return; }
+  const avail = [["races", "🏁 Αγώνες", a.share_races], ["gym", "🏋️ Γυμναστήριο", a.share_gym], ["metrics", "📏 Μετρήσεις", a.share_metrics], ["gear", "🧰 Εξοπλισμός", a.share_gear]].filter((x) => x[2]);
+  if (!avail.length) { main().innerHTML = `<h1>${esc(a.full_name)}</h1><div class="card empty">Ο αθλητής δεν μοιράζεται κάτι αυτή τη στιγμή.</div>`; return; }
+  const [t, sub] = (tab || avail[0][0]).split(":");
+  const head = `<div class="page-head"><div><h1>${esc(a.full_name || "Αθλητής")}</h1><p class="sub" style="margin:0">Προβολή προπονητή · μόνο ανάγνωση</p></div></div>
+    <div class="tabs">${avail.map(([k, n]) => `<a href="#/coach/${athleteId}/${k}" class="${t === k ? "on" : ""}">${n}</a>`).join("")}</div>`;
+  if (t === "races") {
+    const races = guard(await sb.from("races").select("*").eq("user_id", athleteId).order("date", { ascending: false }));
+    if (sub) return raceDetail(head, races.find((r) => r.id === sub), 0, true);
+    const up = races.filter((r) => r.date >= today()).reverse(), past = races.filter((r) => r.date < today());
+    main().innerHTML = head + `<h2>Επερχόμενοι</h2>${raceList(up, null, `#/coach/${athleteId}/races:`)}<h2>Ολοκληρωμένοι</h2>${raceList(past, null, `#/coach/${athleteId}/races:`)}`;
+  } else if (t === "gym") {
+    cache.ex = null; await loadExercises();
+    if (sub === "progress") return gymProgress(head + `<div class="chips"><a class="chip" href="#/coach/${athleteId}/gym">Ιστορικό</a><span class="chip on">Πρόοδος</span></div>`, athleteId);
+    if (sub) return gymSession(head, sub, athleteId, true);
+    await gymLog(head + `<div class="chips"><span class="chip on">Ιστορικό</span><a class="chip" href="#/coach/${athleteId}/gym:progress">Πρόοδος</a></div>`, athleteId, true, `#/coach/${athleteId}/gym:`);
+  } else if (t === "metrics") {
+    await perfMetrics(head, athleteId, true);
+  } else if (t === "gear") {
+    const [gear, comps] = await Promise.all([loadGearWithKm(athleteId, false), sb.from("gear_components").select("*").eq("user_id", athleteId).eq("done", false).then(guard)]);
+    main().innerHTML = head + `<p class="muted">Χωρίς τιμές και χωρίς χιλιόμετρα Strava (όροι Strava). Φαίνονται οι ημερομηνίες τοποθέτησης.</p>` + Object.keys(GEAR_CATS).map((k) => { const l = gear.filter((g) => g.category === k && !g.retired); return l.length ? `<h2>${GEAR_CATS[k]}</h2><div class="list">${l.map((g) => `<div class="row"><div class="main"><div class="t">${esc(g.name)}</div><div class="s">${esc([g.brand, g.model].filter(Boolean).join(" "))}${g.purchase_date ? " · από " + fmtDate(g.purchase_date) : ""}</div>${comps.filter((c) => c.gear_id === g.id).map((c) => `<div class="s">🔧 ${esc(c.name)} · ${fmtDate(c.installed_date)}</div>`).join("")}</div></div>`).join("")}</div>` : ""; }).join("");
+  }
+}
+
+// ============================================================ ΣΥΝΔΕΣΗ
+function vAuth() {
+  $("#side").style.display = "none"; $("#tabbar").style.display = "none"; $("#app").style.display = "block";
+  let mode = "in";
+  const draw = () => {
+    main().innerHTML = `<div class="auth"><div class="brand" style="padding:0 0 14px"><span class="brand-mark">P</span><div><b>Pitbox</b><small class="muted">τρίαθλο · ποδήλατο · δύναμη</small></div></div>
+      <h2 style="margin-top:4px">${mode === "in" ? "Σύνδεση" : "Νέος λογαριασμός"}</h2>
+      <form id="af">${mode === "up" ? `<div class="f"><label>Ονοματεπώνυμο</label><input name="full_name" required></div>` : ""}
+      <div class="f"><label>Email</label><input type="email" name="email" required autocomplete="email"></div>
+      <div class="f"><label>Κωδικός</label><input type="password" name="password" required minlength="8" autocomplete="${mode === "in" ? "current-password" : "new-password"}"></div>
+      <button class="btn pri" style="width:100%;justify-content:center">${mode === "in" ? "Είσοδος" : "Δημιουργία"}</button></form>
+      <p style="text-align:center;font-size:14px;margin-top:14px"><a href="javascript:void 0" id="sw">${mode === "in" ? "Δεν έχεις λογαριασμό; Εγγραφή" : "Έχεις λογαριασμό; Σύνδεση"}</a>${mode === "in" ? ` · <a href="javascript:void 0" id="fg">Ξέχασα τον κωδικό</a>` : ""}</p></div>`;
+    $("#sw").onclick = () => { mode = mode === "in" ? "up" : "in"; draw(); };
+    $("#fg") && ($("#fg").onclick = async () => { const em = $("[name=email]").value; if (!em) return toast("Γράψε πρώτα το email"); await sb.auth.resetPasswordForEmail(em, { redirectTo: location.origin + location.pathname }); toast("Στάλθηκε email επαναφοράς"); });
+    $("#af").onsubmit = async (e) => {
+      e.preventDefault(); const d = formData(e.target);
+      const r = mode === "in" ? await sb.auth.signInWithPassword({ email: d.email, password: d.password })
+        : await sb.auth.signUp({ email: d.email, password: d.password, options: { data: { full_name: d.full_name }, emailRedirectTo: location.origin + location.pathname } });
+      if (r.error) return toast(r.error.message, 4500);
+      if (mode === "up" && !r.data.session) return toast("Έλεγξε το email σου για επιβεβαίωση", 6000);
+      location.reload();
+    };
+  };
+  draw();
+}
+
+function vSetup() {
+  $("#side").style.display = "none"; $("#tabbar").style.display = "none"; $("#app").style.display = "block";
+  main().innerHTML = `<div class="auth" style="max-width:560px"><h2>Ρύθμιση</h2><p>Συμπλήρωσε το <code>config.js</code> με το URL και το anon key του Supabase project και το Client ID της Strava εφαρμογής. Οδηγίες βήμα-βήμα στο <code>README.md</code>.</p></div>`;
+}
+
+// ============================================================ εκκίνηση
+(async function init() {
+  if (!CFG.SUPABASE_URL || !CFG.SUPABASE_ANON_KEY || !window.supabase) return vSetup();
+  sb = window.supabase.createClient(CFG.SUPABASE_URL, CFG.SUPABASE_ANON_KEY);
+  const { data: { session } } = await sb.auth.getSession();
+  sb.auth.onAuthStateChange((ev) => { if (ev === "PASSWORD_RECOVERY") { const p = prompt("Νέος κωδικός (τουλάχιστον 8 χαρακτήρες):"); if (p) sb.auth.updateUser({ password: p }).then((r) => toast(r.error ? r.error.message : "✓ Ο κωδικός άλλαξε")); } });
+  if (!session) return vAuth();
+  me = session.user;
+  profile = (await sb.from("profiles").select("*").eq("id", me.id).maybeSingle()).data || {};
+  await loadLinks().catch(() => {});
+  await handleStravaReturn();
+  route();
+})();
