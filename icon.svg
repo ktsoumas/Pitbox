@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" rx="112" fill="#0b6b3a"/>
+  <g transform="translate(256 236)" fill="#fff">
+    <g id="leaf">
+      <circle cx="-38" cy="-92" r="46"/>
+      <circle cx="38" cy="-92" r="46"/>
+      <path d="M-82 -78 L0 0 L82 -78 Z"/>
+    </g>
+    <use href="#leaf" transform="rotate(120)"/>
+    <use href="#leaf" transform="rotate(240)"/>
+  </g>
+  <path d="M256 250 C 262 330, 290 380, 340 420" stroke="#fff" stroke-width="22" fill="none" stroke-linecap="round"/>
+</svg>

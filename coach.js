@@ -4,7 +4,7 @@
    Φορτώνεται πριν το app.js· χρησιμοποιεί τα helpers του app.js μόνο την ώρα της εκτέλεσης. */
 "use strict";
 
-window.PITBOX_VERSION = "2026.12.15b";
+window.PITBOX_VERSION = "2026.12.15c";
 window.COACH_NAV = [
   { grp: null, items: [["team", "🏠", "Πίνακας ομάδας"]] },
   { grp: "Ομάδα", items: [["athletes", "👥", "Αθλητές"], ["tests", "🧪", "Τεστ"], ["teamraces", "🏁", "Αγώνες"], ["analysis", "📊", "Ανάλυση"]] },

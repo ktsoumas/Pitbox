@@ -699,7 +699,7 @@ async function vExp(tab = "list") {
     main().innerHTML = head + yrSel + `
       <div class="grid g4"><div class="card kpi"><div class="lbl">Σύνολο ${year}</div><div class="val num">${eur(total)}</div></div><div class="card kpi"><div class="lbl">Μέσος όρος / μήνα</div><div class="val num">${eur(total / (year === new Date().getFullYear() ? new Date().getMonth() + 1 : 12))}</div></div><div class="card kpi"><div class="lbl">Αγώνες με έξοδα</div><div class="val num">${Object.keys(byRace).length}</div></div></div>
       <h2>Ανά κατηγορία</h2><div class="card">${Object.entries(byCat).sort((a, b) => b[1] - a[1]).map(([k, v]) => `<div style="display:grid;grid-template-columns:150px 1fr 100px;gap:10px;align-items:center;margin:7px 0"><span>${EXP_CATS[k]?.ic || ""} ${EXP_CATS[k]?.n || k}</span><div class="bar" style="height:10px"><i style="width:${v / maxC * 100}%;background:var(--acc)"></i></div><span class="num right">${eur(v)}</span></div>`).join("") || `<div class="empty">—</div>`}</div>
-      <h2>Ανά μήνα</h2><div class="card"><svg class="chart" viewBox="0 0 600 170" width="100%">${byMonth.map((v, i) => `<rect x="${i * 50 + 8}" y="${145 - v / maxM * 130}" width="34" height="${Math.max(v / maxM * 130, 0.5)}" rx="3" fill="#d9480f"><title>${eur(v)}</title></rect><text x="${i * 50 + 25}" y="163" text-anchor="middle">${new Date(2000, i, 1).toLocaleDateString("el-GR", { month: "short" })}</text>`).join("")}</svg></div>
+      <h2>Ανά μήνα</h2><div class="card"><svg class="chart" viewBox="0 0 600 170" width="100%">${byMonth.map((v, i) => `<rect x="${i * 50 + 8}" y="${145 - v / maxM * 130}" width="34" height="${Math.max(v / maxM * 130, 0.5)}" rx="3" fill="#138a4a"><title>${eur(v)}</title></rect><text x="${i * 50 + 25}" y="163" text-anchor="middle">${new Date(2000, i, 1).toLocaleDateString("el-GR", { month: "short" })}</text>`).join("")}</svg></div>
       <h2>Κόστος ανά αγώνα</h2><div class="tblwrap"><table class="t"><thead><tr><th>Αγώνας</th><th class="n">Συμμετοχή</th><th class="n">Μετακίνηση</th><th class="n">Διαμονή</th><th class="n">Λοιπά</th><th class="n">Σύνολο</th></tr></thead><tbody>
       ${Object.entries(byRace).sort((a, b) => (rById[a[0]]?.date || "").localeCompare(rById[b[0]]?.date || "")).map(([id, r]) => `<tr><td><a href="#/races/r/${id}">${esc(rById[id]?.name || "?")}</a></td><td class="n">${eur(r.c.entries || 0)}</td><td class="n">${eur(r.c.travel || 0)}</td><td class="n">${eur(r.c.lodging || 0)}</td><td class="n">${eur(r.t - (r.c.entries || 0) - (r.c.travel || 0) - (r.c.lodging || 0))}</td><td class="n"><b>${eur(r.t)}</b></td></tr>`).join("") || `<tr><td colspan="6" class="muted">Σύνδεσε έξοδα με αγώνες για να δεις το πραγματικό κόστος κάθε αγώνα.</td></tr>`}</tbody></table></div>
       <h2>Κόστος εξοπλισμού (όλα τα χρόνια)</h2><div class="tblwrap"><table class="t"><thead><tr><th>Εξοπλισμός</th><th class="n">Κόστος</th><th class="n">km</th><th class="n">€/km</th></tr></thead><tbody>
@@ -710,7 +710,7 @@ async function vExp(tab = "list") {
     main().innerHTML = head + yrSel + `
       <div class="chips">${[["all", "Όλες"], ...Object.entries(EXP_CATS).map(([k, v]) => [k, v.ic + " " + v.n])].map(([k, n]) => `<button class="chip ${cf === k ? "on" : ""}" data-c="${k}">${n}${k !== "all" && byCat[k] ? " · " + eur(byCat[k]) : ""}</button>`).join("")}</div>
       <div class="card kpi" style="margin-bottom:12px"><div class="lbl">${cf === "all" ? "Σύνολο " + year : EXP_CATS[cf].n + " " + year}</div><div class="val num">${eur(shown.reduce((a, e) => a + +e.amount, 0))}</div></div>
-      <div class="list">${shown.map((e) => `<div class="row click" data-e="${e.id}"><div class="sport-ic" style="background:#fff0e8">${EXP_CATS[e.category]?.ic || "📦"}</div><div class="main"><div class="t">${esc(e.subcategory || EXP_CATS[e.category]?.n || e.category)}${e.description ? " · " + esc(e.description) : ""}</div><div class="s">${fmtDate(e.date)}${e.vendor ? " · " + esc(e.vendor) : ""}${e.race_id ? " · 🏁 " + esc(rById[e.race_id]?.name || "") : ""}${e.gear_id ? " · 🧰 " + esc(gById[e.gear_id]?.name || "") : ""}</div></div><div class="r num"><b>${eur(e.amount)}</b></div></div>`).join("") || `<div class="empty">Καμία καταχώριση</div>`}</div>`;
+      <div class="list">${shown.map((e) => `<div class="row click" data-e="${e.id}"><div class="sport-ic" style="background:var(--acc-soft)">${EXP_CATS[e.category]?.ic || "📦"}</div><div class="main"><div class="t">${esc(e.subcategory || EXP_CATS[e.category]?.n || e.category)}${e.description ? " · " + esc(e.description) : ""}</div><div class="s">${fmtDate(e.date)}${e.vendor ? " · " + esc(e.vendor) : ""}${e.race_id ? " · 🏁 " + esc(rById[e.race_id]?.name || "") : ""}${e.gear_id ? " · 🧰 " + esc(gById[e.gear_id]?.name || "") : ""}</div></div><div class="r num"><b>${eur(e.amount)}</b></div></div>`).join("") || `<div class="empty">Καμία καταχώριση</div>`}</div>`;
     $$("[data-c]").forEach((b) => b.onclick = () => { cache.expCat = b.dataset.c; route(); });
     $$("[data-e]").forEach((r) => r.onclick = () => expenseForm(all.find((e) => e.id === r.dataset.e)));
   }
@@ -843,7 +843,7 @@ function vAuth() {
   $("#side").style.display = "none"; $("#tabbar").style.display = "none"; $("#app").style.display = "block";
   let mode = "in";
   const draw = () => {
-    main().innerHTML = `<div class="auth"><div class="brand" style="padding:0 0 14px"><span class="brand-mark">P</span><div><b>Pitbox</b><small class="muted">τρίαθλο · ποδήλατο · δύναμη</small></div></div>
+    main().innerHTML = `<div class="auth"><div class="brand" style="padding:0 0 14px"><img class="brand-mark" src="icon.svg" alt=""><div><b>Pitbox</b><small class="muted">τρίαθλο · ποδήλατο · δύναμη</small></div></div>
       <h2 style="margin-top:4px">${mode === "in" ? "Σύνδεση" : "Νέος λογαριασμός"}</h2>
       <form id="af">${mode === "up" ? `<div class="f"><label>Ονοματεπώνυμο</label><input name="full_name" required></div>` : ""}
       <div class="f"><label>Email</label><input type="email" name="email" required autocomplete="email"></div>
@@ -878,7 +878,7 @@ function vSetup() {
   const draw = () => {
     const okUrl = !!ref(), okKey = String(d.key || "").length > 30, okStrava = /^\d+$/.test(String(d.strava || ""));
     main().innerHTML = `<div style="max-width:760px;margin:0 auto">
-      <div class="brand" style="padding:0 0 6px"><span class="brand-mark">P</span><div><b style="color:var(--ink)">Pitbox · Οδηγός εγκατάστασης</b><small class="muted">Γίνεται μία φορά από τον διαχειριστή. Οι αθλητές και οι προπονητές δεν βλέπουν ποτέ αυτή τη σελίδα.</small></div></div>
+      <div class="brand" style="padding:0 0 6px"><img class="brand-mark" src="icon.svg" alt=""><div><b style="color:var(--ink)">Pitbox · Οδηγός εγκατάστασης</b><small class="muted">Γίνεται μία φορά από τον διαχειριστή. Οι αθλητές και οι προπονητές δεν βλέπουν ποτέ αυτή τη σελίδα.</small></div></div>
 
       ${step(1, "Σύνδεση με το Supabase", d.connOk, `
         <p class="muted" style="margin-top:0">Στο Supabase: ⚙️ <b>Project Settings → API Keys</b> (ή <b>Data API</b>).</p>
