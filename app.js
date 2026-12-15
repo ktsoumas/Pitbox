@@ -86,7 +86,7 @@ function openSheet(title, html, onMount) {
 function closeSheet() { $("#sheet").classList.add("hidden"); $("#sheetBody").innerHTML = ""; }
 document.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) closeSheet(); });
 const opts = (obj, sel, blank) => (blank ? `<option value="">${blank}</option>` : "") + Object.entries(obj).map(([k, v]) => `<option value="${esc(k)}" ${String(k) === String(sel ?? "") ? "selected" : ""}>${esc(typeof v === "string" ? v : v.n)}</option>`).join("");
-const formData = (form) => { const o = {}; new FormData(form).forEach((v, k) => { o[k] = v === "" ? null : v; }); $$("input[type=checkbox]", form).forEach((c) => (o[c.name] = c.checked)); return o; };
+const formData = (form) => { const o = {}; new FormData(form).forEach((v, k) => { o[k] = v === "" ? null : v; }); $$("input[type=checkbox]", form).forEach((c) => { if (c.name) o[c.name] = c.checked; }); delete o[""]; return o; };
 function guard(res) { if (res.error) { toast("Σφάλμα: " + res.error.message, 4500); throw res.error; } return res.data; }
 async function fetchAll(build) { let out = [], from = 0; for (;;) { const d = guard(await build().range(from, from + 999)); out = out.concat(d); if (d.length < 1000) break; from += 1000; } return out; }
 
@@ -146,7 +146,7 @@ function renderNav(route) {
   }
   $("#nav").innerHTML = html;
   $$("[data-mode]").forEach((b) => b.onclick = () => setMode(b.dataset.mode));
-  $("#sideFoot").innerHTML = `${esc(profile?.full_name || me?.email || "")}<br><button id="logout">Αποσύνδεση</button>`;
+  $("#sideFoot").innerHTML = `${esc(profile?.full_name || me?.email || "")}<br><button id="logout">Αποσύνδεση</button><div style="font-size:11px;opacity:.5;margin-top:6px">έκδοση ${esc(window.PITBOX_VERSION || "1")}</div>`;
   $("#logout").onclick = async () => { await sb.auth.signOut(); location.hash = ""; location.reload(); };
   const tb = coach ? [["team", "🏠", "Ομάδα"], ["athletes", "👥", "Αθλητές"], ["tests", "🧪", "Τεστ"], ["teamraces", "🏁", "Αγώνες"], ["menu", "☰", "Μενού"]]
     : [["home", "🏠", "Αρχική"], ["perf", "📈", "Προπόνηση"], ["gym", "🏋️", "Γυμν/ριο"], ["races", "🏁", "Αγώνες"], ["menu", "☰", "Μενού"]];

@@ -4,6 +4,7 @@
    Φορτώνεται πριν το app.js· χρησιμοποιεί τα helpers του app.js μόνο την ώρα της εκτέλεσης. */
 "use strict";
 
+window.PITBOX_VERSION = "2026.12.15b";
 window.COACH_NAV = [
   { grp: null, items: [["team", "🏠", "Πίνακας ομάδας"]] },
   { grp: "Ομάδα", items: [["athletes", "👥", "Αθλητές"], ["tests", "🧪", "Τεστ"], ["teamraces", "🏁", "Αγώνες"], ["analysis", "📊", "Ανάλυση"]] },
@@ -250,6 +251,7 @@ function athleteForm(a = null) {
       d.hours_week = num(d.hours_week); d.weight_kg = num(d.weight_kg); d.height_cm = num(d.height_cm);
       d.equipment = { ...(a?.equipment || {}) }; $$("[data-eq]", el).forEach((c) => d.equipment[c.dataset.eq] = c.checked); d.equipment.watch = $("[data-eqt=watch]", el).value || null;
       if (d.consent_health && !d.consent_at) d.consent_at = today();
+      Object.keys(d).forEach((k) => { if (!k || k === "undefined") delete d[k]; });
       let id = a?.id;
       if (a) guard(await sb.from("athletes").update(d).eq("id", a.id)); else id = guard(await sb.from("athletes").insert(d).select("id").single()).id;
       closeSheet(); toast("✓ Αποθηκεύτηκε"); location.hash = "#/ath/" + id; route();
