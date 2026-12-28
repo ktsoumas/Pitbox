@@ -4,7 +4,7 @@
    Φορτώνεται πριν το app.js· χρησιμοποιεί τα helpers του app.js μόνο την ώρα της εκτέλεσης. */
 "use strict";
 
-window.PITBOX_VERSION = "2026.12.26a";
+window.PITBOX_VERSION = "2026.12.28a";
 window.COACH_NAV = [
   { grp: null, items: [["team", "🏠", "Πίνακας ομάδας"]] },
   { grp: "Ομάδα", items: [["athletes", "👥", "Αθλητές"], ["tests", "🧪", "Τεστ"], ["teamraces", "🏁", "Αγώνες"], ["analysis", "📊", "Ανάλυση"]] },
@@ -318,13 +318,13 @@ async function cAthlete(id, tab = "profile") {
   const a = guard(await sb.from("athletes").select("*").eq("id", id).maybeSingle());
   if (!a) { main().innerHTML = `<div class="card empty">Ο αθλητής δεν βρέθηκε.</div>`; return; }
   const linked = a.user_id && (coachOf || []).some((c) => c.other_id === a.user_id);
-  const T = [["profile", "Προφίλ"], ["zones", "Ζώνες"], ["diary", "Ημερολόγιο"], ["tests", "Τεστ"], ["races", "Αγώνες"], ["health", "Υγεία 🔒"], ...(linked ? [["pitbox", "Pitbox"]] : [])];
+  const T = [["profile", "Προφίλ"], ["zones", "Ζώνες"], ["diary", "Ημερολόγιο"], ["tests", "Τεστ"], ["races", "Αγώνες"], ["report", "📊 Αναφορά"], ["health", "Υγεία 🔒"], ...(linked ? [["pitbox", "Pitbox"]] : [])];
   const head = `<div class="page-head"><div style="display:flex;gap:12px;align-items:center">${avatar(a)}<div><h1 style="margin:0">${esc(fullName(a))}</h1><p class="sub" style="margin:0">${esc([ageGroup(a), LEVELS[a.level], a.club].filter(Boolean).join(" · ")) || "&nbsp;"} ${a.user_id ? `<span class="tag ok">Pitbox</span>` : ""} ${a.archived ? `<span class="tag">αρχείο</span>` : ""}</p></div></div>
     <div class="btns"><button class="btn sm" id="edA">Επεξεργασία</button><button class="btn sm" id="newT">+ Τεστ</button><button class="btn sm" id="newD">+ Ημερολόγιο</button></div></div>
     <div class="tabs">${T.map(([k, n]) => `<a href="#/ath/${a.id}/${k}" class="${tab === k ? "on" : ""}">${n}</a>`).join("")}</div>`;
   const bind = () => { $("#edA").onclick = () => athleteForm(a); $("#newT").onclick = () => testForm({ athlete_id: a.id }); $("#newD").onclick = () => diaryForm({ athlete_id: a.id }); };
   if (tab === "pitbox") { location.hash = "#/coach/" + a.user_id; return; }
-  const views = { profile: athProfile, zones: athZones, diary: athDiary, tests: athTests, races: athRaces, health: athHealth };
+  const views = { profile: athProfile, zones: athZones, diary: athDiary, tests: athTests, races: athRaces, health: athHealth, report: athReport };
   await (views[tab] || athProfile)(a, head);
   bind();
 }
@@ -369,8 +369,9 @@ async function athTests(a, head, readonly = false) {
       const better = delta == null ? null : pr.low ? delta < 0 : delta > 0;
       return `<h2>${esc(p.n)}${list[0].protocol === "custom" ? " · " + esc(list[0].label || "") : ""} ${delta != null ? `<span class="tag ${better ? "ok" : "bad"}">${better ? "▲ βελτίωση" : "▼"} ${fmt(Math.abs(delta)).toString().replace(/^/, "")} από ${fmtDate(pts[0].x)}</span>` : ""}</h2>
         ${pts.length >= 2 ? `<div class="card">${lineChart(pts, { fmt, color: SPORTS[p.sport]?.hex || "#7048e8" })}</div>` : ""}
-        <div class="list" style="margin-top:8px">${list.map((t) => `<div class="row ${readonly ? "" : "click"}" ${readonly ? "" : `data-t="${t.id}"`}><div class="main"><div class="t">${resultSummary(t)}</div><div class="s">${fmtDate(t.date)}${t.conditions ? " · " + esc(t.conditions) : ""}${t.notes ? " · " + esc(t.notes) : ""}</div></div></div>`).join("")}</div>`; }).join("") || `<div class="card empty" style="margin-top:14px">Κανένα τεστ ακόμα.</div>`}`;
+        <div class="list" style="margin-top:8px">${list.map((t) => `<div class="row ${readonly ? "" : "click"}" ${readonly ? "" : `data-t="${t.id}"`}><div class="main"><div class="t">${resultSummary(t)}</div><div class="s">${fmtDate(t.date)}${t.conditions ? " · " + esc(t.conditions) : ""}${t.notes ? " · " + esc(t.notes) : ""}</div></div>${readonly ? "" : `<button class="btn sm" data-st="${t.id}" title="Αποστολή στον αθλητή">📤</button>`}</div>`).join("")}</div>`; }).join("") || `<div class="card empty" style="margin-top:14px">Κανένα τεστ ακόμα.</div>`}`;
   if (!readonly) $$("[data-t]").forEach((r) => r.onclick = () => testForm({ test: tests.find((t) => t.id === r.dataset.t) }));
+  if (!readonly) $$("[data-st]").forEach((b) => b.onclick = (e) => { e.stopPropagation(); shareTestSheet(a, tests.find((t) => t.id === b.dataset.st)); });
   return tests;
 }
 
@@ -571,7 +572,7 @@ function testForm({ athlete_id, test, protocol }) {
       const athSel = $("[name=athlete_id]", el); const athlete = aid || athSel?.value;
       cache.lastProto = proto;
       if (t.id) guard(await sb.from("tests").update(d).eq("id", t.id)); else guard(await sb.from("tests").insert({ ...d, athlete_id: athlete }));
-      closeSheet(); toast("✓ " + resultSummary({ protocol: proto, results: res }).replace(/<[^>]+>/g, ""), 4000);
+      closeSheet(); toast("✓ " + resultSummary({ protocol: proto, results: res }).replace(/<[^>]+>/g, "") + " · 📤 για αποστολή στον αθλητή", 4500);
       if (!t.id && !location.hash.includes(athlete)) location.hash = `#/ath/${athlete}/tests`; else route();
     };
     $("#delT", el) && ($("#delT", el).onclick = async () => { if (!confirm("Διαγραφή τεστ;")) return; guard(await sb.from("tests").delete().eq("id", t.id)); closeSheet(); route(); });
@@ -782,7 +783,9 @@ async function aMyTests() {
   const recs = cache.myRecords || [];
   if (!recs.length) { main().innerHTML = `<h1>Τεστ & ζώνες</h1><div class="card empty">Δεν είσαι συνδεδεμένος με καρτέλα προπονητή. Βάλε τον κωδικό στις <a href="#/settings">Ρυθμίσεις</a>.</div>`; return; }
   await loadProtocols();
-  let html = `<h1>Τεστ & ζώνες</h1><p class="sub">Από τον προπονητή σου · μόνο ανάγνωση</p>`;
+  try { localStorage.setItem("pitbox_seen_" + me.id, new Date().toISOString()); } catch (_) {}
+  cache.newCount = 0;
+  let html = `<div class="page-head"><div><h1>Τεστ & ζώνες</h1><p class="sub" style="margin:0">Από τον προπονητή σου · μόνο ανάγνωση</p></div><a class="btn acc" href="#/myreport/${recs[0].id}">📊 Αναφορά προόδου</a></div>`;
   for (const r of recs) {
     const [tests, races, notes] = await Promise.all([
       sb.from("tests").select("*").eq("athlete_id", r.id).order("date", { ascending: false }).then(guard),
@@ -797,3 +800,157 @@ async function aMyTests() {
   }
   main().innerHTML = html;
 }
+
+// ============================================================ ΑΝΑΦΟΡΑ ΠΡΟΟΔΟΥ & ΑΠΟΣΤΟΛΗ
+const plain = (html) => String(html || "").replace(/<[^>]+>/g, "").replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+const monthLabel = (ym) => new Date(ym + "-01T12:00:00").toLocaleDateString("el-GR", { month: "long", year: "numeric" });
+function reportPeriod() {
+  const r = cache.rep || { preset: "month", month: today().slice(0, 7) };
+  const t = today(), y = t.slice(0, 4);
+  if (r.preset === "month") { const m = r.month || t.slice(0, 7); const end = iso(new Date(+m.slice(0, 4), +m.slice(5, 7), 0)); return { from: m + "-01", to: end < t ? end : t, label: monthLabel(m) }; }
+  if (r.preset === "3m") return { from: iso(new Date(Date.now() - 90 * 86400000)), to: t, label: "Τελευταίοι 3 μήνες" };
+  if (r.preset === "year") return { from: y + "-01-01", to: t, label: "Από την αρχή του " + y };
+  return { from: r.from || iso(new Date(Date.now() - 30 * 86400000)), to: r.to || t, label: `${fmtDate(r.from)} – ${fmtDate(r.to)}` };
+}
+function periodControls() {
+  const r = cache.rep || { preset: "month", month: today().slice(0, 7) };
+  const months = [...Array(12)].map((_, i) => { const d = new Date(); d.setDate(1); d.setMonth(d.getMonth() - i); return iso(d).slice(0, 7); });
+  return `<div class="card no-print" style="margin-bottom:14px"><div class="btns" style="align-items:center">
+    <button class="chip ${r.preset === "month" ? "on" : ""}" data-pp="month">Μήνας</button>
+    <select id="rpMonth" style="max-width:190px" ${r.preset === "month" ? "" : "disabled"}>${months.map((m) => `<option value="${m}" ${m === (r.month || today().slice(0, 7)) ? "selected" : ""}>${monthLabel(m)}</option>`).join("")}</select>
+    <button class="chip ${r.preset === "3m" ? "on" : ""}" data-pp="3m">3 μήνες</button>
+    <button class="chip ${r.preset === "year" ? "on" : ""}" data-pp="year">Από αρχή έτους</button>
+    <button class="chip ${r.preset === "custom" ? "on" : ""}" data-pp="custom">Διάστημα</button>
+    ${r.preset === "custom" ? `<input type="date" id="rpFrom" value="${r.from || ""}" style="max-width:160px"> – <input type="date" id="rpTo" value="${r.to || today()}" style="max-width:160px"><button class="btn sm" id="rpGo">Εμφάνιση</button>` : ""}
+  </div></div>`;
+}
+function bindPeriod() {
+  $$("[data-pp]").forEach((b) => b.onclick = () => { const p = b.dataset.pp; cache.rep = { ...(cache.rep || {}), preset: p, month: cache.rep?.month || today().slice(0, 7) }; if (p === "custom" && !cache.rep.from) { cache.rep.from = iso(new Date(Date.now() - 30 * 86400000)); cache.rep.to = today(); } route(); });
+  $("#rpMonth") && ($("#rpMonth").onchange = (e) => { cache.rep = { preset: "month", month: e.target.value }; route(); });
+  $("#rpGo") && ($("#rpGo").onclick = () => { cache.rep = { preset: "custom", from: $("#rpFrom").value, to: $("#rpTo").value }; route(); });
+}
+// κοινοποίηση: Viber / WhatsApp / email / σύστημα / αντιγραφή
+function shareButtons(getText, email, subject) {
+  return `<div class="btns no-print">
+    ${navigator.share ? `<button class="btn acc" data-sh="native">📱 Κοινοποίηση</button>` : ""}
+    <button class="btn" data-sh="viber">💜 Viber</button><button class="btn" data-sh="wa">💬 WhatsApp</button>
+    <button class="btn" data-sh="mail">✉️ Email${email ? "" : " (χωρίς διεύθυνση)"}</button>
+    <button class="btn" data-sh="copy">📋 Αντιγραφή</button><button class="btn" data-sh="print">🖨️ PDF / Εκτύπωση</button></div>`;
+}
+function bindShare(getText, email, subject, root = document) {
+  $$("[data-sh]", root).forEach((b) => b.onclick = async () => {
+    const text = getText(), k = b.dataset.sh;
+    if (k === "native") { try { await navigator.share({ title: subject, text }); } catch (_) {} }
+    else if (k === "viber") location.href = "viber://forward?text=" + encodeURIComponent(text);
+    else if (k === "wa") window.open("https://wa.me/?text=" + encodeURIComponent(text), "_blank");
+    else if (k === "mail") location.href = `mailto:${encodeURIComponent(email || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(text)}`;
+    else if (k === "copy") { try { await navigator.clipboard.writeText(text); toast("✓ Αντιγράφηκε"); } catch (_) { prompt("Αντέγραψε:", text); } }
+    else if (k === "print") window.print();
+  });
+}
+const keyThresholds = (L, weight) => [
+  L.css_s && `🏊 CSS ${pace(L.css_s.v)}/100m`, L.ftp && `🚴 FTP ${Math.round(L.ftp.v)} W${weight ? ` (${n1(L.ftp.v / weight)} W/kg)` : ""}`,
+  L.lthr_bike && `🚴 LTHR ${Math.round(L.lthr_bike.v)}`, L.run_thr_s && `🏃 Κατώφλι ${pace(L.run_thr_s.v)}/km`, L.lthr_run && `🏃 LTHR ${Math.round(L.lthr_run.v)}`, L.vdot && `🏃 VDOT ${n1(L.vdot.v)}`,
+].filter(Boolean);
+
+// κοινό σώμα αναφοράς (προπονητής και αθλητής)
+async function buildReport(a, { coach }) {
+  const P = reportPeriod();
+  const [tests, races, notes] = await Promise.all([
+    sb.from("tests").select("*").eq("athlete_id", a.id).lte("date", P.to).order("date").then(guard),
+    sb.from("athlete_races").select("*").eq("athlete_id", a.id).order("date").then(guard),
+    sb.from("diary_entries").select("*").eq("athlete_id", a.id).eq("private", false).gte("date", P.from).lte("date", P.to).order("date").then(guard),
+  ]);
+  const inP = tests.filter((t) => t.date >= P.from);
+  const byP = {}; inP.forEach((t) => (byP[t.protocol + "|" + (t.label || "")] = byP[t.protocol + "|" + (t.label || "")] || []).push(t));
+  const rows = Object.values(byP).map((list) => {
+    const pr = primaryOf(list[0].protocol, list[0]); const key = pr?.key;
+    const before = tests.filter((t) => t.date < P.from && t.protocol === list[0].protocol && (t.label || "") === (list[0].label || "") && t.results?.[key] != null).pop();
+    const last = list.filter((t) => t.results?.[key] != null).pop() || list[list.length - 1];
+    const base = before || (list.length > 1 ? list.find((t) => t.results?.[key] != null) : null);
+    let delta = null, better = null;
+    if (base && last && base !== last && base.results?.[key] != null && last.results?.[key] != null) { delta = last.results[key] - base.results[key]; better = Math.abs(delta) < 1e-9 ? null : pr.low ? delta < 0 : delta > 0; }
+    return { p: PROTOCOLS[list[0].protocol] || { n: list[0].label || list[0].protocol, sport: list[0].sport }, list, last, base, delta, better, pr };
+  });
+  const L = latestMetrics(tests), weight = L.weight?.v || a.weight_kg;
+  const racesP = races.filter((r) => r.date >= P.from && r.date <= P.to && r.status !== "planned");
+  const next = races.find((r) => r.date > today() && r.status === "planned");
+  const sessions = notes.filter((n) => n.kind === "session");
+  const comments = notes.filter((n) => n.kind !== "session" && n.kind !== "wellness");
+  const coachName = coach ? (profile?.full_name || "") : "";
+
+  const dTxt = (r) => r.delta == null ? "" : `${r.delta < 0 ? "−" : "+"}${r.pr.fmt(Math.abs(r.delta))}`;
+  const html = `
+    <div class="card" style="margin-bottom:14px"><div style="display:flex;gap:12px;align-items:center"><img src="icon-192.png" style="width:44px;height:44px;border-radius:12px" alt=""><div><h2 style="margin:0">Αναφορά προόδου · ${esc(fullName(a))}</h2><div class="muted">${esc(P.label)} (${fmtDate(P.from)} – ${fmtDate(P.to)})${coachName ? " · προπονητής: " + esc(coachName) : ""}</div></div></div></div>
+    <div class="grid g4">
+      <div class="card kpi"><div class="lbl">Τεστ</div><div class="val num">${inP.length}</div><div class="foot">${rows.filter((r) => r.better).length} με βελτίωση</div></div>
+      <div class="card kpi"><div class="lbl">Αγώνες</div><div class="val num">${racesP.length}</div><div class="foot">${((n) => n + (n === 1 ? " τερματισμός" : " τερματισμοί"))(racesP.filter((r) => r.status === "done").length)}</div></div>
+      <div class="card kpi"><div class="lbl">Προπονήσεις-κλειδιά</div><div class="val num">${sessions.length}</div><div class="foot">κοινές στο ημερολόγιο</div></div>
+      <div class="card kpi"><div class="lbl">Επόμενος στόχος</div><div class="val" style="font-size:16px">${next ? esc(next.name) : "–"}</div><div class="foot">${next ? `${fmtDate(next.date)} · σε ${daysBetween(today(), next.date)} ημ.` : ""}</div></div>
+    </div>
+    <h2>Τεστ της περιόδου</h2>
+    ${rows.length ? `<div class="tblwrap"><table class="t"><thead><tr><th>Τεστ</th><th>Αποτέλεσμα</th><th class="n">Σύγκριση</th></tr></thead><tbody>
+      ${rows.map((r) => `<tr><td><b>${esc(r.p.n)}</b><div class="muted" style="font-size:12px">${r.list.map((t) => fmtDate(t.date)).join(", ")}</div></td><td>${resultSummary(r.last)}</td>
+        <td class="n">${r.delta == null ? `<span class="muted">πρώτο τεστ</span>` : `<span style="color:${r.better == null ? "var(--mute)" : r.better ? "var(--ok)" : "var(--bad)"};font-weight:700">${r.better ? "▲" : r.better === false ? "▼" : "="} ${dTxt(r)}</span><div class="muted" style="font-size:11.5px">από ${r.pr.fmt(r.base.results[r.pr.key])} (${fmtDate(r.base.date)})</div>`}</td></tr>`).join("")}</tbody></table></div>`
+      : `<div class="card empty">Δεν έγιναν τεστ σε αυτή την περίοδο.</div>`}
+    <h2>Τρέχουσες τιμές αναφοράς</h2>
+    <div class="card">${keyThresholds(L, weight).map((x) => `<span class="tag" style="font-size:13px;margin:3px;padding:5px 10px">${esc(x)}</span>`).join("") || `<span class="muted">—</span>`}
+      <details style="margin-top:10px"><summary style="cursor:pointer;font-weight:700">Όλες οι ζώνες</summary><div style="margin-top:10px">${zonesHtml(L, weight)}</div></details></div>
+    ${racesP.length ? `<h2>Αγώνες</h2>${raceRows(racesP, true)}` : ""}
+    ${comments.length ? `<h2>Σημειώσεις προπονητή</h2><div class="list">${comments.map((n) => `<div class="row"><div class="main"><div class="t">${esc(n.title || DIARY_KINDS[n.kind]?.[1] || "")}</div><div class="s">${fmtDate(n.date)}</div>${n.body ? `<div style="font-size:13.5px;margin-top:3px">${esc(n.body).replace(/\n/g, "<br>")}</div>` : ""}</div></div>`).join("")}</div>` : ""}`;
+
+  const text = (comment) => [
+    `📊 Αναφορά προόδου · ${fullName(a)}`, `${P.label} (${fmtDate(P.from)} – ${fmtDate(P.to)})`, "",
+    ...(rows.length ? ["🧪 Τεστ:", ...rows.map((r) => `• ${r.p.n}: ${plain(resultSummary(r.last))}${r.delta != null ? ` (${r.better ? "▲" : r.better === false ? "▼" : "="} ${dTxt(r)})` : ""}`)] : ["Δεν έγιναν τεστ στην περίοδο."]),
+    ...(keyThresholds(L, weight).length ? ["", "🎯 Τιμές αναφοράς: " + keyThresholds(L, weight).join(" · ")] : []),
+    ...(racesP.length ? ["", "🏁 Αγώνες:", ...racesP.map((r) => `• ${r.name} (${fmtDate(r.date)}): ${r.total_s ? hms(r.total_s) : r.status.toUpperCase()}${r.rank_ag ? " · AG " + r.rank_ag : ""}`)] : []),
+    ...(next ? ["", `➡️ Επόμενος στόχος: ${next.name}, ${fmtDate(next.date)} (σε ${daysBetween(today(), next.date)} ημ.)`] : []),
+    ...(comment ? ["", "💬 " + comment] : []),
+    ...(coachName ? ["", "— " + coachName] : []),
+  ].join("\n");
+  return { html, text, P };
+}
+
+async function athReport(a, head) {
+  const { html, text, P } = await buildReport(a, { coach: true });
+  main().innerHTML = head + periodControls() + html + `
+    <h2 class="no-print">Σχόλιο προπονητή</h2>
+    <div class="card no-print"><textarea id="rpC" placeholder="π.χ. Πολύ καλή βελτίωση στην κολύμβηση. Τον επόμενο μήνα δουλεύουμε το τρέξιμο μετά το ποδήλατο.">${esc(cache.repComment?.[a.id] || "")}</textarea>
+      <label class="check" style="font-size:13px"><input type="checkbox" id="rpSave" checked> Αποθήκευση στο ημερολόγιο ως κοινή σημείωση${a.user_id ? " (τη βλέπει ο αθλητής στο Pitbox)" : ""}</label></div>
+    <div id="rpPrintC" class="card" style="display:none"></div>
+    <h2 class="no-print">Αποστολή στον αθλητή</h2>
+    ${!a.consent_health ? `<div class="note no-print" style="margin-bottom:10px">⚠️ Δεν έχει καταγραφεί συγκατάθεση του αθλητή. Στείλε την αναφορά μόνο στον ίδιο.</div>` : ""}
+    ${shareButtons()}
+    <p class="muted no-print" style="font-size:12.5px">Η αναφορά δεν περιέχει τραυματισμούς, ιδιωτικές σημειώσεις ή δεδομένα Strava.${a.email ? "" : " Βάλε email στην καρτέλα του αθλητή για να συμπληρώνεται αυτόματα."}</p>`;
+  bindPeriod();
+  const ta = $("#rpC"); ta.oninput = () => { cache.repComment = { ...(cache.repComment || {}), [a.id]: ta.value }; const pc = $("#rpPrintC"); pc.style.display = ta.value ? "" : "none"; pc.innerHTML = `<b>💬 Σχόλιο προπονητή</b><p style="margin:6px 0 0">${esc(ta.value).replace(/\n/g, "<br>")}</p>`; };
+  ta.oninput();
+  const saveComment = async () => {
+    const c = ta.value.trim(); if (!c || !$("#rpSave").checked || cache.repSaved?.[a.id + P.from + P.to + c]) return;
+    try { guard(await sb.from("diary_entries").insert({ athlete_id: a.id, kind: "comm", title: "Αναφορά προόδου · " + P.label, body: c, private: false, date: today() })); cache.repSaved = { ...(cache.repSaved || {}), [a.id + P.from + P.to + c]: true }; } catch (_) {}
+  };
+  bindShare(() => text(ta.value.trim()), a.email, `Αναφορά προόδου · ${fullName(a)} · ${P.label}`);
+  $$("[data-sh]").forEach((b) => b.addEventListener("click", saveComment));
+}
+
+// μήνυμα για ένα μόνο τεστ
+function testShareText(a, t) {
+  const p = PROTOCOLS[t.protocol] || { n: t.label || t.protocol };
+  return [`🧪 ${p.n} · ${fullName(a)}`, fmtDate(t.date), plain(resultSummary(t)), t.notes ? "📝 " + t.notes : "", profile?.full_name ? "— " + profile.full_name : ""].filter(Boolean).join("\n");
+}
+function shareTestSheet(a, t) {
+  const p = PROTOCOLS[t.protocol] || { n: t.label || t.protocol };
+  openSheet("Αποστολή τεστ", `<pre style="white-space:pre-wrap;font:14px/1.5 Manrope,sans-serif;background:#f4f5f2;padding:12px;border-radius:10px">${esc(testShareText(a, t))}</pre>${shareButtons()}`, (el) => bindShare(() => testShareText(a, t), a.email, `${p.n} · ${fullName(a)} · ${fmtDate(t.date)}`, el));
+}
+
+// αθλητής: η αναφορά του
+async function aMyReport(rid) {
+  const recs = cache.myRecords || []; const r = recs.find((x) => x.id === rid) || recs[0];
+  if (!r) { location.hash = "#/mytests"; return; }
+  await loadProtocols();
+  const a = guard(await sb.from("athletes").select("*").eq("id", r.id).single());
+  const { html, text, P } = await buildReport(a, { coach: false });
+  main().innerHTML = `<div class="page-head no-print"><div><h1>Αναφορά προόδου</h1><p class="sub" style="margin:0">Από τον προπονητή σου</p></div><a class="btn" href="#/mytests">← Τεστ & ζώνες</a></div>` + periodControls() + html + `<div style="margin-top:14px">${shareButtons()}</div>`;
+  bindPeriod(); bindShare(() => text(""), "", `Αναφορά προόδου · ${P.label}`);
+}
+window.COACH_VIEWS.myreport = aMyReport;

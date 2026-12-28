@@ -152,6 +152,17 @@ async function loadLinks() {
   coachOf = d.filter((x) => x.i_am === "coach");
   cache.myCoaches = d.filter((x) => x.i_am === "athlete");
   try { const r = await sb.from("athletes").select("id,coach_id,first_name,last_name").eq("user_id", me.id); cache.myRecords = r.data || []; } catch (_) { cache.myRecords = []; }
+  // «νέο» από τον προπονητή: τεστ, αγώνες, κοινές σημειώσεις μετά την τελευταία επίσκεψη
+  cache.newCount = 0;
+  if (cache.myRecords.length) {
+    try {
+      const ids = cache.myRecords.map((x) => x.id); let seen = null; try { seen = localStorage.getItem("pitbox_seen_" + me.id); } catch (_) {}
+      seen = seen || new Date(Date.now() - 14 * 86400000).toISOString();
+      const q = (t, extra) => { let b = sb.from(t).select("id", { count: "exact", head: true }).in("athlete_id", ids).gt("created_at", seen); if (extra) b = extra(b); return b; };
+      const [t1, t2, t3] = await Promise.all([q("tests"), q("athlete_races"), q("diary_entries", (b) => b.eq("private", false))]);
+      cache.newCount = (t1.count || 0) + (t2.count || 0) + (t3.count || 0);
+    } catch (_) {}
+  }
 }
 
 // ------------------------------------------------------------ πλοήγηση
@@ -166,7 +177,7 @@ function setMode(m) { try { localStorage.setItem("pitbox_mode", m); } catch (_) 
 function renderNav(route) {
   const top = route.split("/")[0];
   const coach = getMode() === "coach";
-  const nav = coach ? (window.COACH_NAV || NAV) : NAV.map((g) => g.grp === "Επιδόσεις" && cache.myRecords?.length ? { ...g, items: [...g.items, ["mytests", "🧪", "Τεστ & ζώνες"]] } : g);
+  const nav = coach ? (window.COACH_NAV || NAV) : NAV.map((g) => g.grp === "Επιδόσεις" && cache.myRecords?.length ? { ...g, items: [...g.items, ["mytests", "🧪", "Τεστ & ζώνες" + (cache.newCount ? ` <span class="newb">${cache.newCount} νέα</span>` : "")]] } : g);
   let html = (profile?.is_coach ? `<div class="modesw"><button class="${coach ? "" : "on"}" data-mode="athlete">Αθλητής</button><button class="${coach ? "on" : ""}" data-mode="coach">Προπονητής</button></div>` : "") + nav.map((g) => (g.grp ? `<div class="grp">${g.grp}</div>` : "") + g.items.map(([r, ic, n]) => `<a href="#/${r}" class="${top === r ? "on" : ""}"><span class="ic">${ic}</span>${n}</a>`).join("")).join("");
   if (coachOf.length && !coach && !window.COACH_VIEWS) {
     html += `<div class="grp">👥 Οι αθλητές μου</div>` + coachOf.map((a) => `<a href="#/coach/${a.other_id}" class="${route.startsWith("coach/" + a.other_id) ? "on" : ""}"><span class="ic">👤</span>${esc(a.full_name || "Αθλητής")}</a>`).join("");
@@ -217,6 +228,7 @@ async function vHome() {
   const nr = races[0];
 
   main().innerHTML = `
+    ${cache.newCount ? `<a href="#/mytests" class="note" style="display:block;text-decoration:none;margin-bottom:14px;background:var(--acc-soft);border-color:#bfe5cd;color:var(--ink)">🧪 <b>${cache.newCount} νέα</b> από τον προπονητή σου (τεστ, αγώνες ή σημειώσεις) → Δες τα</a>` : ""}
     <h1>Η εβδομάδα σου</h1>
     <p class="sub">Εβδομάδα από ${fmtDate(mon)} · ${hm(tot)} προπόνηση${totPrev ? ` (προηγ. ${hm(totPrev)})` : ""}</p>
     <div class="grid g4">
