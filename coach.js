@@ -4,7 +4,7 @@
    Φορτώνεται πριν το app.js· χρησιμοποιεί τα helpers του app.js μόνο την ώρα της εκτέλεσης. */
 "use strict";
 
-window.PITBOX_VERSION = "2026.12.15c";
+window.PITBOX_VERSION = "2026.12.26a";
 window.COACH_NAV = [
   { grp: null, items: [["team", "🏠", "Πίνακας ομάδας"]] },
   { grp: "Ομάδα", items: [["athletes", "👥", "Αθλητές"], ["tests", "🧪", "Τεστ"], ["teamraces", "🏁", "Αγώνες"], ["analysis", "📊", "Ανάλυση"]] },
@@ -17,6 +17,9 @@ const num = (v) => (v === null || v === undefined || v === "") ? null : (isFinit
 const fullName = (a) => [a?.first_name, a?.last_name].filter(Boolean).join(" ");
 const daysAgo = (d) => daysBetween(d, today());
 const avatar = (a) => `<span class="avatar" style="${a.user_id ? "background:var(--acc)" : ""}">${esc(((a.first_name || "?")[0] + ((a.last_name || "")[0] || "")).toUpperCase())}</span>`;
+
+// χρόνος με δέκατα για σύντομα τεστ (π.χ. 50 m σε 31,4″)
+const hmsT = (v) => { if (v == null) return ""; if (v >= 600 || Number.isInteger(Math.round(v * 10) / 10) && Math.round(v * 10) % 10 === 0) return hms(v); const m = Math.floor(v / 60), x = (v - m * 60).toFixed(1).replace(".", ","); return `${m}:${x.padStart(4, "0")}`; };
 
 // ------------------------------------------------------------ VDOT (Daniels & Gilbert)
 const vo2At = (v) => -4.60 + 0.182258 * v + 0.000104 * v * v;            // v σε m/min
@@ -47,6 +50,19 @@ const PROTOCOLS = {
     fields: [["t", "Χρόνος 5 km", "time"]], calc: (i) => { const t = parseHms(i.t); if (!t) return null; const v = vdot(5000, t / 60); return { vdot: v, run_thr_s: vdotPace(v, 0.88) }; } },
   run3k: { sport: "run", n: "3K time trial", desc: "3 km στο μέγιστο. Υπολογίζεται VDOT (Daniels) και εκτίμηση ρυθμού κατωφλίου.",
     fields: [["t", "Χρόνος 3 km", "time"]], calc: (i) => { const t = parseHms(i.t); if (!t) return null; const v = vdot(3000, t / 60); return { vdot: v, run_thr_s: vdotPace(v, 0.88) }; } },
+  swim50: { sport: "swim", n: "Κολύμβηση · 50 m all-out", desc: "Μετά από καλό ζέσταμα, 50 m στο μέγιστο από βουτιά ή από τον τοίχο (σημείωσέ το στις συνθήκες). Μέτρο ταχύτητας.",
+    fields: [["t", "Χρόνος 50 m", "time"]], calc: (i) => { const t = parseHms(i.t); return t ? { swim50_s: t } : null; } },
+  swim100: { sport: "swim", n: "Κολύμβηση · 100 m all-out", desc: "100 m στο μέγιστο. Μαζί με το 50 m δείχνει πόσο κρατάει ο αθλητής την ταχύτητα.",
+    fields: [["t", "Χρόνος 100 m", "time"]], calc: (i) => { const t = parseHms(i.t); return t ? { swim100_s: t } : null; } },
+  bike5up: { sport: "bike", n: "Ανηφόρα · 5′ all-out", desc: "5′ στο μέγιστο στην ίδια ανηφόρα κάθε φορά. Καταγράφεις ισχύ ή/και υψομετρική. VAM = υψομετρική σε 5′ × 12 (m/ώρα), συγκρίσιμη και χωρίς μετρητή ισχύος.",
+    fields: [["p", "Μέση ισχύς 5′ (W)", "num"], ["elev", "Υψομετρική σε 5′ (m)", "num"], ["hr", "Μέσοι παλμοί", "num"], ["seg", "Ανηφόρα / segment", "text"]],
+    calc: (i) => { const p = num(i.p), e = num(i.elev); return p || e ? { ...(p ? { p5_up: Math.round(p) } : {}), ...(e ? { vam: Math.round(e * 12) } : {}) } : null; } },
+  bike5w: { sport: "bike", n: "Ισχύς 5′ (MAP)", desc: "5′ στο μέγιστο σε επίπεδο ή trainer. Η μέγιστη αερόβια ισχύς του αθλητή.",
+    fields: [["p", "Μέση ισχύς 5′ (W)", "num"], ["hr", "Μέσοι παλμοί", "num"]], calc: (i) => num(i.p) ? { p5: Math.round(num(i.p)) } : null },
+  run600: { sport: "run", n: "Τρέξιμο · 600 m", desc: "600 m στο μέγιστο σε πίστα. Δείκτης αναερόβιας ταχύτητας.",
+    fields: [["t", "Χρόνος 600 m", "time"]], calc: (i) => { const t = parseHms(i.t); return t ? { run600_s: t } : null; } },
+  run1k: { sport: "run", n: "Τρέξιμο · 1 km", desc: "1 km στο μέγιστο σε πίστα ή επίπεδο. Δείκτης ταχύτητας VO₂max.",
+    fields: [["t", "Χρόνος 1 km", "time"]], calc: (i) => { const t = parseHms(i.t); return t ? { run1k_s: t } : null; } },
   lactate: { sport: "lab", n: "Γαλακτικό · κλιμακωτό τεστ", desc: "Μία γραμμή ανά στάδιο: φορτίο ; παλμοί ; γαλακτικό. Ποδήλατο: W (π.χ. 200;142;1,8). Τρέξιμο: ρυθμός/km (π.χ. 4:30;158;2,4). LT1 και LT2 στα σταθερά όρια 2 και 4 mmol/L.",
     fields: [["mode", "Άθλημα", "sel", { bike: "Ποδήλατο (W)", run: "Τρέξιμο (ρυθμός/km)" }], ["steps", "Στάδια", "area"]], calc: lactateCalc },
   body: { sport: "body", n: "Σωματομετρήσεις", desc: "Βάρος, ποσοστό λίπους, περίμετρος μέσης, παλμοί ηρεμίας.",
@@ -82,16 +98,50 @@ const TM = {
   run_thr_s: { n: "Κατώφλι τρεξ.", u: "/km", f: (v) => pace(v), low: true, sport: "run" },
   lthr_run: { n: "LTHR τρεξ.", u: "bpm", f: (v) => Math.round(v), sport: "run" },
   vdot: { n: "VDOT", u: "", f: (v) => n1(v), sport: "run" },
+  swim50_s: { n: "50 m", u: "", f: (v) => hmsT(v), low: true, sport: "swim" },
+  swim100_s: { n: "100 m", u: "", f: (v) => hmsT(v), low: true, sport: "swim" },
+  p5_up: { n: "5′ ανηφόρα", u: "W", f: (v) => Math.round(v), sport: "bike" },
+  vam: { n: "VAM", u: "m/h", f: (v) => Math.round(v), sport: "bike" },
+  p5: { n: "Ισχύς 5′", u: "W", f: (v) => Math.round(v), sport: "bike" },
+  run600_s: { n: "600 m", u: "", f: (v) => hmsT(v), low: true, sport: "run" },
+  run1k_s: { n: "1 km", u: "", f: (v) => hmsT(v), low: true, sport: "run" },
   weight: { n: "Βάρος", u: "kg", f: (v) => n1(v), low: true, sport: "body" },
   fat: { n: "Λίπος", u: "%", f: (v) => n1(v), low: true, sport: "body" },
   rhr: { n: "ΗΡ ηρεμίας", u: "bpm", f: (v) => Math.round(v), low: true, sport: "body" },
 };
-const PRIMARY = { css: "css_s", swim1000: "css_s", ftp20: "ftp", ramp: "ftp", ftp2x8: "ftp", bike_lthr: "lthr_bike", run30: "run_thr_s", run5k: "vdot", run3k: "vdot", lactate: "lt2_load", body: "weight", custom: "value" };
+const PRIMARY = { swim50: "swim50_s", swim100: "swim100_s", bike5up: "p5_up", bike5w: "p5", run600: "run600_s", run1k: "run1k_s", css: "css_s", swim1000: "css_s", ftp20: "ftp", ramp: "ftp", ftp2x8: "ftp", bike_lthr: "lthr_bike", run30: "run_thr_s", run5k: "vdot", run3k: "vdot", lactate: "lt2_load", body: "weight", custom: "value" };
 const SPORT_N = { swim: "🏊 Κολύμβηση", bike: "🚴 Ποδήλατο", run: "🏃 Τρέξιμο", lab: "🧪 Εργαστήριο", body: "⚖️ Σώμα", other: "📋 Άλλο" };
 const fmtLoad = (mode, v) => v == null ? "–" : mode === "run" ? pace(v) + "/km" : Math.round(v) + " W";
 
+// ------------------------------------------------------------ δικά μου πρωτόκολλα
+const fmtMeasure = (m, v) => v == null ? "–" : m.type === "time" ? hmsT(v) : n1(v);
+async function loadProtocols(force) {
+  if (cache.cpLoaded && !force) return;
+  try { cache.cp = guard(await sb.from("test_protocols").select("*").order("name")); } catch (_) { cache.cp = []; }
+  Object.keys(PROTOCOLS).filter((k) => k.startsWith("cp:")).forEach((k) => delete PROTOCOLS[k]);
+  cache.cp.forEach((p) => {
+    const ms = p.measures || [];
+    PROTOCOLS["cp:" + p.id] = { sport: p.sport || "other", n: p.name, desc: p.description || "", custom: true, archived: p.archived, measures: ms, def: p,
+      fields: ms.map((m) => [m.key, m.label + (m.unit && m.type !== "time" ? ` (${m.unit})` : ""), m.type === "time" ? "time" : "num"]),
+      calc: (i) => { const o = {}; ms.forEach((m) => { const v = m.type === "time" ? parseHms(i[m.key]) : num(i[m.key]); if (v != null) o[m.key] = v; }); return Object.keys(o).length ? o : null; } };
+  });
+  cache.cpLoaded = true;
+}
+// κύρια μετρική ενός πρωτοκόλλου για γράφημα/πρόοδο
+function primaryOf(protocol, sample) {
+  const p = PROTOCOLS[protocol];
+  if (p?.custom) { const m = p.measures[0]; return m ? { key: m.key, fmt: (v) => fmtMeasure(m, v), low: !!m.lower } : null; }
+  const key = PRIMARY[protocol]; const tm = TM[key];
+  if (tm) return { key, fmt: tm.f, low: !!tm.low };
+  if (protocol === "lactate") return { key, fmt: (v) => fmtLoad(sample?.results?.mode, v), low: sample?.results?.mode === "run" };
+  return { key, fmt: (v) => n1(v), low: false };
+}
+
 function resultSummary(t) {
   const r = t.results || {};
+  const cp = PROTOCOLS[t.protocol];
+  if (cp?.custom) return cp.measures.filter((m) => r[m.key] != null).map((m) => `${esc(m.label)} <b class="num">${fmtMeasure(m, r[m.key])}</b>${m.unit && m.type !== "time" ? " " + esc(m.unit) : ""}`).join(" · ") || "–";
+  if (String(t.protocol).startsWith("cp:")) return Object.values(r).map((v) => `<b class="num">${n1(v)}</b>`).join(" · ");
   if (t.protocol === "lactate") return `LT1 ${fmtLoad(r.mode, r.lt1_load)}${r.lt1_hr ? " @" + r.lt1_hr : ""} · LT2 ${fmtLoad(r.mode, r.lt2_load)}${r.lt2_hr ? " @" + r.lt2_hr : ""}`;
   if (t.protocol === "custom") return `${n1(r.value)} ${esc(r.unit || "")}`;
   return Object.keys(TM).filter((k) => r[k] != null).map((k) => `${TM[k].n} <b class="num">${TM[k].f(r[k])}</b>${TM[k].u ? " " + TM[k].u : ""}`).join(" · ") || "–";
@@ -145,6 +195,7 @@ function zonesHtml(L, weight) {
 
 // ------------------------------------------------------------ δεδομένα
 async function loadTeam(withArchived) {
+  await loadProtocols();
   const q = sb.from("athletes").select("*").eq("coach_id", me.id).order("first_name");
   const list = guard(await q);
   cache.team = list;
@@ -311,11 +362,11 @@ async function athTests(a, head, readonly = false) {
   const L = sportLastTest(tests);
   main().innerHTML = head + `
     <div class="grid g3">${["swim", "bike", "run"].map((s) => `<div class="card kpi"><div class="lbl">${SPORT_N[s]}</div><div class="val" style="font-size:18px">${L[s] ? fmtDate(L[s]) : "–"}</div><div class="foot ${!L[s] || daysAgo(L[s]) > TEST_DUE_DAYS ? "due" : ""}">${L[s] ? `πριν ${daysAgo(L[s])} ημέρες` : "κανένα τεστ"}</div></div>`).join("")}</div>
-    ${Object.entries(byP).map(([k, list]) => { const p = PROTOCOLS[list[0].protocol] || { n: list[0].protocol }; const key = PRIMARY[list[0].protocol]; const tm = TM[key];
+    ${Object.entries(byP).map(([k, list]) => { const p = PROTOCOLS[list[0].protocol] || { n: list[0].label || list[0].protocol }; const pr = primaryOf(list[0].protocol, list[0]) || { key: "", fmt: n1, low: false }; const key = pr.key;
       const pts = list.filter((t) => t.results?.[key] != null).map((t) => ({ x: t.date, y: t.results[key] })).reverse();
-      const fmt = tm ? tm.f : list[0].protocol === "lactate" ? (v) => fmtLoad(list[0].results.mode, v) : (v) => n1(v);
+      const fmt = pr.fmt;
       const delta = pts.length >= 2 ? pts[pts.length - 1].y - pts[0].y : null;
-      const better = delta == null ? null : (tm?.low || (list[0].protocol === "lactate" && list[0].results.mode === "run")) ? delta < 0 : delta > 0;
+      const better = delta == null ? null : pr.low ? delta < 0 : delta > 0;
       return `<h2>${esc(p.n)}${list[0].protocol === "custom" ? " · " + esc(list[0].label || "") : ""} ${delta != null ? `<span class="tag ${better ? "ok" : "bad"}">${better ? "▲ βελτίωση" : "▼"} ${fmt(Math.abs(delta)).toString().replace(/^/, "")} από ${fmtDate(pts[0].x)}</span>` : ""}</h2>
         ${pts.length >= 2 ? `<div class="card">${lineChart(pts, { fmt, color: SPORTS[p.sport]?.hex || "#7048e8" })}</div>` : ""}
         <div class="list" style="margin-top:8px">${list.map((t) => `<div class="row ${readonly ? "" : "click"}" ${readonly ? "" : `data-t="${t.id}"`}><div class="main"><div class="t">${resultSummary(t)}</div><div class="s">${fmtDate(t.date)}${t.conditions ? " · " + esc(t.conditions) : ""}${t.notes ? " · " + esc(t.notes) : ""}</div></div></div>`).join("")}</div>`; }).join("") || `<div class="card empty" style="margin-top:14px">Κανένα τεστ ακόμα.</div>`}`;
@@ -482,14 +533,14 @@ function diaryForm(x = {}) {
 
 // ============================================================ ΤΕΣΤ
 function protoOptions(sel) {
-  const g = {}; Object.entries(PROTOCOLS).forEach(([k, p]) => (g[p.sport] = g[p.sport] || []).push([k, p]));
-  return Object.entries(g).map(([s, l]) => `<optgroup label="${SPORT_N[s]}">${l.map(([k, p]) => `<option value="${k}" ${k === sel ? "selected" : ""}>${esc(p.n)}</option>`).join("")}</optgroup>`).join("");
+  const g = {}; Object.entries(PROTOCOLS).filter(([k, p]) => !p.archived || k === sel).forEach(([k, p]) => (g[p.sport] = g[p.sport] || []).push([k, p]));
+  return Object.entries(g).map(([s, l]) => `<optgroup label="${SPORT_N[s] || s}">${l.map(([k, p]) => `<option value="${k}" ${k === sel ? "selected" : ""}>${p.custom ? "★ " : ""}${esc(p.n)}</option>`).join("")}</optgroup>`).join("");
 }
 function fieldInput(f, val) {
   const [k, n, type, o] = f;
   if (type === "sel") return `<div class="f"><label>${n}</label><select name="${k}">${opts(o, val)}</select></div>`;
   if (type === "area") return `<div class="f" style="grid-column:1/-1"><label>${n}</label><textarea name="${k}" class="mono" style="min-height:140px" placeholder="φορτίο;παλμοί;γαλακτικό">${esc(val ?? "")}</textarea></div>`;
-  return `<div class="f"><label>${n}</label><input name="${k}" value="${esc(val ?? "")}" ${type === "time" ? `placeholder="λλ:δδ ή ω:λλ:δδ"` : type === "num" ? `inputmode="decimal"` : ""}></div>`;
+  return `<div class="f"><label>${n}</label><input name="${k}" value="${esc(val ?? "")}" ${type === "time" ? `placeholder="λλ:δδ ή δδ,δ"` : type === "num" ? `inputmode="decimal"` : ""}></div>`;
 }
 function testForm({ athlete_id, test, protocol }) {
   const t = test || {}; let proto = t.protocol || protocol || cache.lastProto || "css";
@@ -515,7 +566,7 @@ function testForm({ athlete_id, test, protocol }) {
     $("#tf", el).onsubmit = async (e) => {
       e.preventDefault(); const inp = inputs(); const res = PROTOCOLS[proto].calc(inp);
       if (!res) return toast("Συμπλήρωσε τα πεδία του τεστ");
-      const d = { date: $("[name=date]", el).value, conditions: $("[name=conditions]", el).value || null, notes: $("[name=notes]", el).value || null, sport: proto === "lactate" ? (inp.mode || "bike") : PROTOCOLS[proto].sport, protocol: proto, label: proto === "custom" ? inp.label : null, inputs: inp, results: res };
+      const d = { date: $("[name=date]", el).value, conditions: $("[name=conditions]", el).value || null, notes: $("[name=notes]", el).value || null, sport: proto === "lactate" ? (inp.mode || "bike") : PROTOCOLS[proto].sport, protocol: proto, label: proto === "custom" ? inp.label : PROTOCOLS[proto].custom ? PROTOCOLS[proto].n : null, inputs: inp, results: res };
       if (proto === "lactate") d.sport = "lab";
       const athSel = $("[name=athlete_id]", el); const athlete = aid || athSel?.value;
       cache.lastProto = proto;
@@ -534,9 +585,15 @@ async function cTests(tab = "due") {
   const tests = await fetchAll(() => sb.from("tests").select("*").eq("coach_id", me.id).order("date", { ascending: false }));
   const aById = Object.fromEntries(ath.map((a) => [a.id, a]));
   if (tab === "protocols") {
-    main().innerHTML = head + `<div class="grid g2">${Object.entries(PROTOCOLS).map(([k, p]) => `<div class="card"><div class="page-head" style="margin:0 0 6px"><b>${esc(p.n)}</b><span class="tag">${SPORT_N[p.sport]}</span></div><p style="margin:0 0 8px;font-size:13.5px">${esc(p.desc || "")}</p><div class="muted" style="font-size:12.5px">Πεδία: ${p.fields.map((f) => esc(f[1])).join(", ")}</div><button class="btn sm" style="margin-top:8px" data-np="${k}">Νέο τεστ</button></div>`).join("")}</div>
+    const mine = Object.entries(PROTOCOLS).filter(([, p]) => p.custom && !p.archived);
+    main().innerHTML = head + `<div class="page-head"><h2 style="margin:0">★ Δικά μου πρωτόκολλα</h2><button class="btn acc" id="newP">+ Δικό μου πρωτόκολλο</button></div>
+      ${mine.length ? `<div class="grid g2" style="margin-bottom:8px">${mine.map(([k, p]) => `<div class="card"><div class="page-head" style="margin:0 0 6px"><b>★ ${esc(p.n)}</b><span class="tag">${SPORT_N[p.sport] || p.sport}</span></div>${p.desc ? `<p style="margin:0 0 8px;font-size:13.5px">${esc(p.desc)}</p>` : ""}<div class="muted" style="font-size:12.5px">Μετράς: ${p.measures.map((m) => esc(m.label) + (m.type === "time" ? " (χρόνος)" : m.unit ? " (" + esc(m.unit) + ")" : "") + (m.lower ? " ↓" : " ↑")).join(", ")}</div><div class="btns" style="margin-top:8px"><button class="btn sm" data-np="${k}">Νέο τεστ</button><button class="btn sm" data-ep="${p.def.id}">Επεξεργασία</button></div></div>`).join("")}</div>`
+        : `<div class="card" style="margin-bottom:8px"><p style="margin:0">Φτιάξε δικά σου τεστ, π.χ. <i>«4×50 kick»</i>, <i>«Brick 20′ + 5 km»</i> ή <i>«Plank»</i>. Ορίζεις τι μετράς (χρόνος ή αριθμός με μονάδα) και αν το μικρότερο είναι καλύτερο. Εμφανίζονται στη λίστα πρωτοκόλλων με ★ και έχουν γράφημα προόδου.</p></div>`}
+      <h2>Έτοιμα πρωτόκολλα</h2><div class="grid g2">${Object.entries(PROTOCOLS).filter(([, p]) => !p.custom).map(([k, p]) => `<div class="card"><div class="page-head" style="margin:0 0 6px"><b>${esc(p.n)}</b><span class="tag">${SPORT_N[p.sport]}</span></div><p style="margin:0 0 8px;font-size:13.5px">${esc(p.desc || "")}</p><div class="muted" style="font-size:12.5px">Πεδία: ${p.fields.map((f) => esc(f[1])).join(", ")}</div><button class="btn sm" style="margin-top:8px" data-np="${k}">Νέο τεστ</button></div>`).join("")}</div>
       <p class="muted" style="font-size:12.5px;margin-top:12px">Οι συντελεστές (95% για 20′, 75% για ramp, 90% για 2×8′, ρυθμοί VDOT, όρια 2/4 mmol/L) είναι οι καθιερωμένοι στην πράξη. Δεν ταιριάζουν σε κάθε αθλητή· κρίνε με το ημερολόγιό του.</p>`;
     $$("[data-np]").forEach((b) => b.onclick = () => testForm({ protocol: b.dataset.np }));
+    $("#newP").onclick = () => protocolForm();
+    $$("[data-ep]").forEach((b) => b.onclick = () => protocolForm(cache.cp.find((p) => p.id === b.dataset.ep)));
   } else if (tab === "recent") {
     main().innerHTML = head + `<div class="list">${tests.slice(0, 80).map((t) => `<div class="row click" data-t="${t.id}"><div class="sport-ic" style="background:${SPORTS[t.sport]?.hex || "#7048e8"}1a">${(SPORT_N[t.sport] || "🧪").split(" ")[0]}</div><div class="main"><div class="t">${esc(fullName(aById[t.athlete_id]) || "?")} · ${esc(PROTOCOLS[t.protocol]?.n || t.protocol)}</div><div class="s">${fmtDate(t.date)} · ${resultSummary(t)}</div></div></div>`).join("") || `<div class="empty">Κανένα τεστ</div>`}</div>`;
     $$("[data-t]").forEach((r) => r.onclick = () => testForm({ test: tests.find((t) => t.id === r.dataset.t) }));
@@ -550,6 +607,38 @@ async function cTests(tab = "due") {
   }
   $("#newT").onclick = () => testForm({});
   $("#grpT").onclick = () => groupTestForm();
+}
+
+function protocolForm(p = null) {
+  const rows = (p?.measures || [{ key: "m1", label: "Χρόνος", type: "time", unit: "", lower: true }]).map((m) => ({ ...m }));
+  openSheet(p ? "Επεξεργασία πρωτοκόλλου" : "Δικό μου πρωτόκολλο", `<form id="pf2">
+    <div class="frow"><div class="f"><label>Όνομα τεστ</label><input name="name" required value="${esc(p?.name || "")}" placeholder="π.χ. 4×50 kick, Brick 20′ + 5 km"></div><div class="f"><label>Άθλημα</label><select name="sport">${opts({ swim: "🏊 Κολύμβηση", bike: "🚴 Ποδήλατο", run: "🏃 Τρέξιμο", lab: "🧪 Εργαστήριο", body: "⚖️ Σώμα", other: "📋 Άλλο" }, p?.sport || "other")}</select></div></div>
+    <div class="f"><label>Πρωτόκολλο / οδηγίες</label><textarea name="description" placeholder="π.χ. 4×50 μόνο πόδια με σανίδα, 20″ διάλειμμα· καταγράφεται ο μέσος χρόνος">${esc(p?.description || "")}</textarea></div>
+    <div class="lbl2" style="margin:6px 0">Τι μετράς <span class="muted" style="font-weight:500">(η πρώτη γραμμή είναι η κύρια μέτρηση, με γράφημα προόδου)</span></div>
+    <div id="mrows"></div>
+    <button type="button" class="btn sm" id="addM2">+ Μέτρηση</button>
+    <div class="btns" style="margin-top:14px"><button class="btn pri">Αποθήκευση</button>${p ? `<button type="button" class="btn danger" id="arcP">Απόσυρση</button>` : ""}</div></form>`, (el) => {
+    const draw = () => {
+      $("#mrows", el).innerHTML = rows.map((m, i) => `<div class="frow" style="align-items:end;border:1px solid var(--line);border-radius:10px;padding:8px;margin-bottom:8px">
+        <div class="f" style="margin:0"><label>Μέτρηση</label><input data-i="${i}" data-k="label" value="${esc(m.label)}" placeholder="π.χ. Χρόνος, Ισχύς, Επαναλήψεις"></div>
+        <div class="f" style="margin:0"><label>Τύπος</label><select data-i="${i}" data-k="type">${opts({ time: "Χρόνος (λλ:δδ)", number: "Αριθμός" }, m.type)}</select></div>
+        <div class="f" style="margin:0"><label>Μονάδα</label><input data-i="${i}" data-k="unit" value="${esc(m.unit || "")}" placeholder="W, m, bpm, φορές" ${m.type === "time" ? "disabled" : ""}></div>
+        <label class="check" style="margin:0 0 8px"><input type="checkbox" data-i="${i}" data-k="lower" ${m.lower ? "checked" : ""}> μικρότερο = καλύτερο</label>
+        ${rows.length > 1 ? `<button type="button" class="icon" data-rm="${i}" style="margin-bottom:6px">✕</button>` : ""}</div>`).join("");
+      $$("[data-k]", el).forEach((inp) => inp.oninput = inp.onchange = () => { const m = rows[inp.dataset.i]; m[inp.dataset.k] = inp.type === "checkbox" ? inp.checked : inp.value; if (inp.dataset.k === "type") { if (inp.value === "time") m.lower = true; draw(); } });
+      $$("[data-rm]", el).forEach((b) => b.onclick = () => { rows.splice(+b.dataset.rm, 1); draw(); });
+    };
+    $("#addM2", el).onclick = () => { const used = rows.map((m) => +String(m.key).slice(1)); rows.push({ key: "m" + (Math.max(0, ...used) + 1), label: "", type: "number", unit: "", lower: false }); draw(); };
+    draw();
+    $("#pf2", el).onsubmit = async (e) => {
+      e.preventDefault();
+      const d = { name: $("[name=name]", el).value.trim(), sport: $("[name=sport]", el).value, description: $("[name=description]", el).value || null, measures: rows.filter((m) => String(m.label).trim()).map((m) => ({ key: m.key, label: String(m.label).trim(), type: m.type, unit: m.type === "time" ? "" : (m.unit || ""), lower: !!m.lower })) };
+      if (!d.measures.length) return toast("Πρόσθεσε τουλάχιστον μία μέτρηση");
+      if (p) guard(await sb.from("test_protocols").update(d).eq("id", p.id)); else guard(await sb.from("test_protocols").insert(d));
+      await loadProtocols(true); closeSheet(); toast("✓ Αποθηκεύτηκε"); route();
+    };
+    $("#arcP", el) && ($("#arcP", el).onclick = async () => { if (!confirm("Απόσυρση πρωτοκόλλου; Τα τεστ που έχουν γίνει μένουν, απλώς δεν θα εμφανίζεται για νέα τεστ.")) return; guard(await sb.from("test_protocols").update({ archived: true }).eq("id", p.id)); await loadProtocols(true); closeSheet(); route(); });
+  });
 }
 
 function groupTestForm() {
@@ -573,7 +662,7 @@ function groupTestForm() {
     draw();
     $("#gtf", el).onsubmit = async (e) => {
       e.preventDefault(); const p = PROTOCOLS[proto], date = $("[name=date]", el).value, cond = $("[name=conditions]", el).value || null;
-      const rows = $$("[data-row]", el).filter((tr) => sel.has(tr.dataset.row)).map((tr) => { const o = {}; $$("[data-f]", tr).forEach((i) => o[i.dataset.f] = i.value); return { athlete_id: tr.dataset.row, date, conditions: cond, sport: p.sport, protocol: proto, label: proto === "custom" ? o.label : null, inputs: o, results: p.calc(o) }; }).filter((r) => r.results);
+      const rows = $$("[data-row]", el).filter((tr) => sel.has(tr.dataset.row)).map((tr) => { const o = {}; $$("[data-f]", tr).forEach((i) => o[i.dataset.f] = i.value); return { athlete_id: tr.dataset.row, date, conditions: cond, sport: p.sport, protocol: proto, label: proto === "custom" ? o.label : p.custom ? p.n : null, inputs: o, results: p.calc(o) }; }).filter((r) => r.results);
       if (!rows.length) return toast("Συμπλήρωσε τουλάχιστον έναν αθλητή");
       guard(await sb.from("tests").insert(rows)); cache.lastProto = proto; closeSheet(); toast(`✓ ${rows.length} τεστ αποθηκεύτηκαν`); location.hash = "#/tests/recent"; route();
     };
@@ -692,6 +781,7 @@ async function cAnalysis(tab = "compare") {
 async function aMyTests() {
   const recs = cache.myRecords || [];
   if (!recs.length) { main().innerHTML = `<h1>Τεστ & ζώνες</h1><div class="card empty">Δεν είσαι συνδεδεμένος με καρτέλα προπονητή. Βάλε τον κωδικό στις <a href="#/settings">Ρυθμίσεις</a>.</div>`; return; }
+  await loadProtocols();
   let html = `<h1>Τεστ & ζώνες</h1><p class="sub">Από τον προπονητή σου · μόνο ανάγνωση</p>`;
   for (const r of recs) {
     const [tests, races, notes] = await Promise.all([
